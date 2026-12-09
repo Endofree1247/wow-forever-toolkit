@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Близкие Тралла")]
 [assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, шрифты и кириллица, калькулятор макросов, твикер FPS/CVar/WTF, HD-иконки и кликер")]
 [assembly: AssemblyProduct("Близкие Тралла")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace WowAddonCleanerSuite
 {
@@ -43,6 +43,7 @@ namespace WowAddonCleanerSuite
             string initialAddOns = null;
             AppView initialView = AppView.Home;
             int initialSubTab = 0;
+            string initialMacroScreen = null;
             string justUpdatedTag = null;
             bool runSelfTest = false;
             string selfTestOut = null;
@@ -67,7 +68,10 @@ namespace WowAddonCleanerSuite
                         if (v == "addons") initialView = AppView.Addons;
                         else if (v == "fonts") { initialView = AppView.Fonts; initialSubTab = 0; }
                         else if (v == "clientfonts") { initialView = AppView.Fonts; initialSubTab = 1; }
-                        else if (v == "macros") initialView = AppView.Macros;
+                        else if (v == "macros") { initialView = AppView.Macros; initialMacroScreen = null; }
+                        else if (v == "macros-paladin") { initialView = AppView.Macros; initialMacroScreen = "paladin"; }
+                        else if (v == "macros-paladin-list") { initialView = AppView.Macros; initialMacroScreen = "paladin-list"; }
+                        else if (v == "macros-seq") { initialView = AppView.Macros; initialMacroScreen = "seq"; }
                         else if (v == "tweaks") { initialView = AppView.Tweaks; initialSubTab = 0; }
                         else if (v == "maintenance") { initialView = AppView.Tweaks; initialSubTab = 1; }
                         else if (v == "icons") initialView = AppView.Icons;
@@ -112,7 +116,7 @@ namespace WowAddonCleanerSuite
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm(initialPath, initialAddOns, initialView, initialSubTab, justUpdatedTag));
+            Application.Run(new MainForm(initialPath, initialAddOns, initialView, initialSubTab, initialMacroScreen, justUpdatedTag));
             return 0;
         }
     }
@@ -211,13 +215,38 @@ namespace WowAddonCleanerSuite
                             m4.CharCount <= 255 && !m4.ExceedsWowLimit &&
                             m4.MacroText.IndexOf("[mod:shift,@mouseover,help,nodead][mod:shift,help,nodead][mod:shift,@player] Свет небес(Уровень 1)", StringComparison.Ordinal) >= 0;
 
-                // Validate all 9 classes x presets fit <= 255 chars and have scenario explanation
+                // Validate CastSequence mode + explanation
+                MacroBuildResult mSeq = MacroBuilder.Build(new MacroSpec
+                {
+                    Mode = MacroMode.CastSequence,
+                    TargetType = MacroTargetType.EnemyHarm,
+                    RankLocale = MacroRankLocale.RussianUroven,
+                    SequenceSteps = new List<SequenceStep>
+                    {
+                        new SequenceStep("Порча", ""),
+                        new SequenceStep("Проклятие агонии", "2")
+                    },
+                    ResetOnTarget = true,
+                    ResetOnCombat = true,
+                    ResetSeconds = 10,
+                    ResetModKey = "shift",
+                    SequenceUseMouseover = true,
+                    IncludeShowTooltip = true
+                });
+                bool seqOk = mSeq.CharCount <= 255 && !mSeq.ExceedsWowLimit &&
+                             mSeq.MacroText.IndexOf("/castsequence [@mouseover,harm,nodead][harm,nodead] reset=target/combat/10/shift Порча, Проклятие агонии(Уровень 2)", StringComparison.Ordinal) >= 0 &&
+                             !string.IsNullOrEmpty(mSeq.ExplanationText) &&
+                             mSeq.ExplanationText.IndexOf("Очередь", StringComparison.Ordinal) >= 0;
+
+                // Validate all 9 classes (12 spells + 4 presets each <= 255 chars + scenario explanation)
+                List<WowClassProfile> profiles = MacroBuilder.GetAllClassProfiles();
                 string[] classNames = MacroBuilder.GetClassNames();
-                bool presetsOk = (classNames.Length == 9);
+                bool presetsOk = (classNames.Length == 9 && profiles.Count == 9);
                 for (int ci = 0; ci < classNames.Length; ci++)
                 {
+                    if (ci < profiles.Count && profiles[ci].Spells.Count < 10) presetsOk = false;
                     List<ClassMacroPreset> cps = MacroBuilder.GetPresetsForClass(classNames[ci]);
-                    if (cps.Count < 3) presetsOk = false;
+                    if (cps.Count < 4) presetsOk = false;
                     for (int pi = 0; pi < cps.Count; pi++)
                     {
                         MacroBuildResult pr = MacroBuilder.Build(cps[pi].Spec);
@@ -228,15 +257,48 @@ namespace WowAddonCleanerSuite
                     }
                 }
 
-                bool macroOk = m1Ok && m2Ok && m3Ok && presetsOk;
+                bool macroOk = m1Ok && m2Ok && m3Ok && seqOk && presetsOk;
                 log.Add((macroOk ? "PASS" : "FAIL") + string.Format(
-                    ": MacroBuilder (mouseover={0}, modRank={1}, combo={2}, allClasses={3}, comboLen={4}, rankComboLen={5})",
-                    m1Ok, m2Ok, m3Ok, presetsOk, m3.CharCount, m4.CharCount));
+                    ": MacroBuilder (mouseover={0}, modRank={1}, combo={2}, castSeq={3}, spellbook9={4}, seqLen={5})",
+                    m1Ok, m2Ok, m3Ok, seqOk, presetsOk, mSeq.CharCount));
                 if (!macroOk) allPass = false;
+
+                // 2c. BlpDecoder synthetic BLP2 + real file check
+                byte[] synBlp = new byte[148 + 1024 + 64];
+                synBlp[0] = (byte)'B'; synBlp[1] = (byte)'L'; synBlp[2] = (byte)'P'; synBlp[3] = (byte)'2';
+                synBlp[4] = 1; // version 1 LE
+                synBlp[8] = 3; // uncompressed BGRA
+                synBlp[9] = 8; // alphaDepth 8
+                synBlp[12] = 4; synBlp[16] = 4; // 4x4
+                // mip0 offset = 1172 (0x0494), size = 64
+                synBlp[20] = 0x94; synBlp[21] = 0x04;
+                synBlp[84] = 64;
+                synBlp[1172] = 10; synBlp[1173] = 20; synBlp[1174] = 200; synBlp[1175] = 255;
+
+                bool blpOk = false;
+                using (System.Drawing.Bitmap b = BlpDecoder.DecodeBlpBytes(synBlp, 32))
+                {
+                    if (b != null && b.Width == 32 && b.Height == 32) blpOk = true;
+                }
+                log.Add((blpOk ? "PASS" : "FAIL") + ": BlpDecoder.DecodeBlpBytes()");
+                if (!blpOk) allPass = false;
 
                 // 3. IconsEngine detection + release resolution + synthetic zip extract/config/uninstall
                 string detectedWow = IconsCore.DetectWowForeverDir();
                 log.Add(string.Format("PASS: IconsCore.DetectWowForeverDir() -> {0}", detectedWow ?? "<not found>"));
+                if (!string.IsNullOrEmpty(detectedWow))
+                {
+                    string realBlp = Path.Combine(detectedWow, "Interface\\Icons\\spell_holy_holybolt.blp");
+                    if (File.Exists(realBlp))
+                    {
+                        using (System.Drawing.Bitmap rb = BlpDecoder.DecodeBlpFile(realBlp, 48))
+                        {
+                            bool realOk = (rb != null && rb.Width == 48 && rb.Height == 48);
+                            log.Add((realOk ? "PASS" : "FAIL") + ": BlpDecoder.DecodeBlpFile(spell_holy_holybolt.blp)");
+                            if (!realOk) allPass = false;
+                        }
+                    }
+                }
 
                 ReleaseInfo rel = IconsCore.ResolveReleaseAssetsAsync().GetAwaiter().GetResult();
                 bool relOk = rel != null &&

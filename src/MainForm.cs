@@ -40,6 +40,7 @@ namespace WowAddonCleanerSuite
 
         private AppView activeView = AppView.Home;
         private int initialSubTab;
+        private readonly string initialMacroScreen;
         private readonly string initialPathArg;
         private readonly string initialAddOnsArg;
         private readonly string justUpdatedTag;
@@ -139,11 +140,52 @@ namespace WowAddonCleanerSuite
         private IntPtr previewFontMemPtr = IntPtr.Zero;
         private FontFamily previewFontFamily;
 
-        // View 3: Macro Calculator + Scenarios + Direct Save
+        // View 3: Macro Calculator + Class Picker + Spellbook + CastSequence + Direct Save
         private bool macrosInitialized;
+        private bool macroIconsLoaded;
+        private Panel pnlMacroClassPicker;
+        private Panel pnlMacroWorkspace;
+        private WowClassProfile selectedClassProfile;
+        private bool macroSpellListMode;
+        private WowButton btnSpellViewIcons;
+        private WowButton btnSpellViewList;
+        private Label lblSpellInsertTarget;
+        private ComboBox cmbSpellInsertTarget;
+        private Label lblWorkspaceClass;
+        private Panel picWorkspaceClassIcon;
+        private WowPanel pnlSpellbookCol;
+        private Panel pnlSpellbookIcons;
+        private Panel pnlSpellbookList;
+        private ListBox lstSpellbook;
+        private WowPanel pnlMacroBuildCol;
+        private WowPanel pnlMacroResultCol;
+        private Panel pnlMacroDynamic;
+        private Panel pnlMacroStandardInputs;
+        private Panel pnlMacroSequenceInputs;
+        private Label lblSeqRank;
+        private TextBox txtSeqSpell;
+        private TextBox txtSeqRank;
+        private WowButton btnSeqAdd;
+        private ListBox lstSeqSteps;
+        private WowButton btnSeqUp;
+        private WowButton btnSeqDown;
+        private WowButton btnSeqRemove;
+        private WowButton btnSeqClear;
+        private List<SequenceStep> currentSeqSteps = new List<SequenceStep>();
+        private CheckBox chkSeqResetTarget;
+        private CheckBox chkSeqResetCombat;
+        private Label lblSeqResetSec;
+        private NumericUpDown nudSeqResetSec;
+        private ComboBox cmbSeqResetMod;
+        private CheckBox chkSeqMouseover;
+        private WowPanel[] classPickerCards = new WowPanel[0];
+        private readonly Dictionary<string, Image> loadedMacroIcons = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+        private string hoveredSpellKey;
+        private string selectedSpellKey;
         private RadioButton rbMacroMouseover;
         private RadioButton rbMacroModifier;
         private RadioButton rbMacroCombo;
+        private RadioButton rbMacroSequence;
         private ComboBox cmbMacroTarget;
         private ComboBox cmbMacroLocale;
         private TextBox txtMacroBaseSpell;
@@ -159,8 +201,7 @@ namespace WowAddonCleanerSuite
         private CheckBox chkMacroStopCast;
         private CheckBox chkMacroStartAttack;
         private CheckBox chkMacroTrinkets;
-        private ComboBox cmbMacroClass;
-        private WowButton[] btnMacroPresets = new WowButton[3];
+        private WowButton[] btnMacroPresets = new WowButton[4];
         private List<ClassMacroPreset> currentClassPresets = new List<ClassMacroPreset>();
         private TextBox txtMacroOutput;
         private Label lblMacroLength;
@@ -272,12 +313,13 @@ namespace WowAddonCleanerSuite
             return (int)Math.Ceiling(px * dpiScale);
         }
 
-        public MainForm(string initialPath, string initialAddOnsDir, AppView initialView, int initialSubTab, string justUpdatedTag)
+        public MainForm(string initialPath, string initialAddOnsDir, AppView initialView, int initialSubTab, string initialMacroScreen, string justUpdatedTag)
         {
             // Strictly ZERO disk/registry/process I/O in constructor for instant window open
             this.initialPathArg = initialPath;
             this.initialAddOnsArg = initialAddOnsDir;
             this.initialSubTab = initialSubTab;
+            this.initialMacroScreen = initialMacroScreen;
             this.justUpdatedTag = justUpdatedTag;
 
             currentIconRelease = new ReleaseInfo
@@ -728,9 +770,9 @@ namespace WowAddonCleanerSuite
             pnlHome.Controls.Add(CreateLauncherCard(
                 startX + (cardW + gapX) * 2, row1Y, cardW, cardH,
                 WowPalette.AmberGold, WowIconKind.MacroScroll,
-                "9 КЛАССОВ • ХИЛ/ДД", "Калькулятор макросов",
-                "Маусовер, [mod:shift] уровни, пресеты 9 классов, разбор сценариев и запись прямо в игру.",
-                "• Автосохранение в WoW",
+                "9 КЛАССОВ • СЕРИИ • КНИГА", "Калькулятор макросов",
+                "Выбор класса, Книга заклинаний (иконки или список), кастсеквенс, маусовер + мод и запись в игру.",
+                "• Кастсеквенс + Иконки из WoW",
                 "Открыть калькулятор →", WowButtonStyle.AmberGold,
                 delegate { NavigateTo(AppView.Macros, true); },
                 null));
@@ -2586,96 +2628,445 @@ namespace WowAddonCleanerSuite
             }
         }
 
-        // ==================== VIEW 3: MACRO CALCULATOR + SCENARIOS + SAVE TO WOW ====================
+        // ==================== VIEW 3: MACRO CALCULATOR + CLASS PICKER + SPELLBOOK + CASTSEQUENCE ====================
+        private sealed class DoubleBufferedPanel : Panel
+        {
+            public DoubleBufferedPanel()
+            {
+                this.DoubleBuffered = true;
+                this.ResizeRedraw = true;
+            }
+        }
+
         private void BuildMacrosView()
         {
-            int topY = S(14);
-            int cardH = S(586);
-            int leftW = S(548);
-            int rightX = pad + leftW + S(16);
-            int rightW = innerW - leftW - S(16);
+            int viewTop = S(10);
+            int viewH = S(594);
 
-            // Left Card: Builder Form
-            WowPanel pnlBuild = CreateCard(pad, topY, leftW, cardH, true, WowPalette.AmberGold);
-            int lw = leftW - S(32);
-            int ly = S(14);
+            BuildMacroClassPickerScreen(viewTop, viewH);
+            BuildMacroWorkspaceScreen(viewTop, viewH);
 
-            pnlBuild.Controls.Add(new Label
+            pnlMacroClassPicker.Visible = true;
+            pnlMacroWorkspace.Visible = false;
+
+            if (string.Equals(initialMacroScreen, "paladin", StringComparison.OrdinalIgnoreCase))
             {
-                Text = "Конструктор макроса",
-                Font = new Font("Georgia", 11.8f, FontStyle.Bold),
+                OpenMacroClassWorkspace(MacroBuilder.GetClassProfile("Паладин"), false, false);
+            }
+            else if (string.Equals(initialMacroScreen, "paladin-list", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenMacroClassWorkspace(MacroBuilder.GetClassProfile("Паладин"), true, false);
+            }
+            else if (string.Equals(initialMacroScreen, "seq", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenMacroClassWorkspace(MacroBuilder.GetClassProfile("Паладин"), false, true);
+            }
+        }
+
+        private void BuildMacroClassPickerScreen(int viewTop, int viewH)
+        {
+            pnlMacroClassPicker = new DoubleBufferedPanel
+            {
+                BackColor = Color.Transparent,
+                Location = new Point(pad, viewTop),
+                Size = new Size(innerW, viewH)
+            };
+            pnlViewMacros.Controls.Add(pnlMacroClassPicker);
+
+            pnlMacroClassPicker.Controls.Add(new Label
+            {
+                Text = "Выберите класс для создания макроса",
+                Font = new Font("Georgia", 13.5f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(26))
+                Location = new Point(0, S(2)),
+                Size = new Size(S(680), S(26))
             });
-            ly += S(32);
 
-            pnlBuild.Controls.Add(new Label
+            pnlMacroClassPicker.Controls.Add(new Label
             {
-                Text = "Режим срабатывания:",
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                Text = "Откроется Книга заклинаний класса (живые иконки без уровней или списком) и готовые пресеты",
+                Font = new Font("Segoe UI", 9.1f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(18))
+                Location = new Point(0, S(28)),
+                Size = new Size(innerW, S(20))
             });
-            ly += S(22);
+
+            List<WowClassProfile> profiles = MacroBuilder.GetAllClassProfiles();
+            classPickerCards = new WowPanel[profiles.Count];
+
+            int gapX = S(17);
+            int gapY = S(14);
+            int cardW = S(330);
+            int cardH = S(150);
+            int startY = S(54);
+
+            for (int idx = 0; idx < profiles.Count; idx++)
+            {
+                WowClassProfile profile = profiles[idx];
+                int col = idx % 3;
+                int row = idx / 3;
+                int cx = col * (cardW + gapX);
+                int cy = startY + row * (cardH + gapY);
+
+                var card = new WowPanel
+                {
+                    UseCardFrame = true,
+                    DrawCornerOrnaments = true,
+                    DrawAccentBar = true,
+                    AccentColor = profile.ClassColor,
+                    TopColor = WowPalette.CardTop,
+                    BottomColor = WowPalette.CardBot,
+                    DpiScale = dpiScale,
+                    Location = new Point(cx, cy),
+                    Size = new Size(cardW, cardH),
+                    Cursor = Cursors.Hand,
+                    Tag = profile
+                };
+
+                bool isHovered = false;
+                WowClassProfile captured = profile;
+                WowPanel capturedCard = card;
+
+                card.Paint += delegate(object s, PaintEventArgs pe)
+                {
+                    Rectangle slotRect = new Rectangle(S(14), S(20), S(64), S(64));
+                    Image img = GetCachedMacroIcon(captured.IconName);
+                    SpellbookRenderer.DrawOctagonalSpellSlot(pe.Graphics, slotRect, img, isHovered, dpiScale);
+                };
+
+                int textX = S(92);
+                int textW = cardW - S(106);
+
+                var lblName = new Label
+                {
+                    Text = profile.Name,
+                    Font = new Font("Georgia", 12.2f, FontStyle.Bold),
+                    ForeColor = profile.ClassColor,
+                    BackColor = Color.Transparent,
+                    Location = new Point(textX, S(18)),
+                    Size = new Size(textW, S(24)),
+                    Cursor = Cursors.Hand
+                };
+                card.Controls.Add(lblName);
+
+                var lblRoles = new Label
+                {
+                    Text = profile.RolesText,
+                    Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+                    ForeColor = ColMuted,
+                    BackColor = Color.Transparent,
+                    Location = new Point(textX, S(44)),
+                    Size = new Size(textW, S(18)),
+                    Cursor = Cursors.Hand
+                };
+                card.Controls.Add(lblRoles);
+
+                var lblMeta = new Label
+                {
+                    Text = string.Format("{0} заклинаний  •  4 пресета", profile.Spells.Count),
+                    Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
+                    ForeColor = WowPalette.GoldMuted,
+                    BackColor = Color.Transparent,
+                    Location = new Point(textX, S(65)),
+                    Size = new Size(textW, S(18)),
+                    Cursor = Cursors.Hand
+                };
+                card.Controls.Add(lblMeta);
+
+                var btnPick = CreateButton("Открыть книгу класса →", S(14), S(100), cardW - S(28), S(36), WowButtonStyle.DarkIron);
+                btnPick.Font = new Font("Segoe UI", 9.1f, FontStyle.Bold);
+                btnPick.Click += delegate { OpenMacroClassWorkspace(captured, false, false); };
+                card.Controls.Add(btnPick);
+
+                EventHandler openHandler = delegate { OpenMacroClassWorkspace(captured, false, false); };
+                EventHandler enterHandler = delegate { isHovered = true; capturedCard.Invalidate(); };
+                EventHandler leaveHandler = delegate
+                {
+                    Point pt = capturedCard.PointToClient(Cursor.Position);
+                    if (!capturedCard.ClientRectangle.Contains(pt))
+                    {
+                        isHovered = false;
+                        capturedCard.Invalidate();
+                    }
+                };
+
+                card.Click += openHandler;
+                lblName.Click += openHandler;
+                lblRoles.Click += openHandler;
+                lblMeta.Click += openHandler;
+
+                card.MouseEnter += enterHandler;
+                lblName.MouseEnter += enterHandler;
+                lblRoles.MouseEnter += enterHandler;
+                lblMeta.MouseEnter += enterHandler;
+                btnPick.MouseEnter += enterHandler;
+
+                card.MouseLeave += leaveHandler;
+
+                classPickerCards[idx] = card;
+                pnlMacroClassPicker.Controls.Add(card);
+            }
+
+            WowButton btnCustomMacro = CreateButton(
+                "Создать кастомный макрос (своё заклинание, без привязки к классу) →",
+                0, S(544), innerW, S(44), WowButtonStyle.AmberGold);
+            btnCustomMacro.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            btnCustomMacro.Click += delegate { OpenMacroClassWorkspace(null, false, false); };
+            pnlMacroClassPicker.Controls.Add(btnCustomMacro);
+        }
+
+        private void BuildMacroWorkspaceScreen(int viewTop, int viewH)
+        {
+            pnlMacroWorkspace = new DoubleBufferedPanel
+            {
+                BackColor = Color.Transparent,
+                Location = new Point(pad, viewTop),
+                Size = new Size(innerW, viewH)
+            };
+            pnlViewMacros.Controls.Add(pnlMacroWorkspace);
+
+            // Top Toolbar
+            WowPanel pnlToolbar = CreateCard(0, 0, innerW, S(44), false, WowPalette.AmberGold);
+            pnlMacroWorkspace.Controls.Add(pnlToolbar);
+
+            WowButton btnBackClasses = CreateButton("← Выбор класса", S(8), S(7), S(136), S(30), WowButtonStyle.DarkIron);
+            btnBackClasses.Font = new Font("Segoe UI", 8.9f, FontStyle.Bold);
+            btnBackClasses.Click += delegate { ShowMacroClassPicker(); };
+            pnlToolbar.Controls.Add(btnBackClasses);
+
+            picWorkspaceClassIcon = new DoubleBufferedPanel
+            {
+                BackColor = Color.Transparent,
+                Location = new Point(S(154), S(6)),
+                Size = new Size(S(32), S(32))
+            };
+            picWorkspaceClassIcon.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                if (selectedClassProfile != null)
+                {
+                    Image img = GetCachedMacroIcon(selectedClassProfile.IconName);
+                    SpellbookRenderer.DrawOctagonalSpellSlot(pe.Graphics, new Rectangle(0, 0, S(31), S(31)), img, false, dpiScale);
+                }
+            };
+            pnlToolbar.Controls.Add(picWorkspaceClassIcon);
+
+            lblWorkspaceClass = new Label
+            {
+                Text = "Класс: Паладин",
+                Font = new Font("Georgia", 10.6f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(S(192), S(8)),
+                Size = new Size(S(216), S(28))
+            };
+            pnlToolbar.Controls.Add(lblWorkspaceClass);
+
+            btnSpellViewIcons = CreateButton("Книга (иконки)", S(414), S(7), S(124), S(30), WowButtonStyle.AmberGold);
+            btnSpellViewIcons.Font = new Font("Segoe UI", 8.7f, FontStyle.Bold);
+            btnSpellViewIcons.Click += delegate { SetSpellbookViewMode(false); };
+            pnlToolbar.Controls.Add(btnSpellViewIcons);
+
+            btnSpellViewList = CreateButton("Списком", S(544), S(7), S(96), S(30), WowButtonStyle.DarkIron);
+            btnSpellViewList.Font = new Font("Segoe UI", 8.7f, FontStyle.Bold);
+            btnSpellViewList.Click += delegate { SetSpellbookViewMode(true); };
+            pnlToolbar.Controls.Add(btnSpellViewList);
+
+            lblSpellInsertTarget = new Label
+            {
+                Text = "Клик →",
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleRight,
+                Location = new Point(S(648), S(10)),
+                Size = new Size(S(62), S(24))
+            };
+            pnlToolbar.Controls.Add(lblSpellInsertTarget);
+
+            cmbSpellInsertTarget = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(S(714), S(9)),
+                Size = new Size(S(300), S(26))
+            };
+            cmbSpellInsertTarget.Items.Add("Основной спелл / в Кастсеквенс");
+            cmbSpellInsertTarget.Items.Add("В слот с Модом 1");
+            cmbSpellInsertTarget.Items.Add("В слот с Модом 2");
+            cmbSpellInsertTarget.Items.Add("+ Добавить в Кастсеквенс");
+            cmbSpellInsertTarget.SelectedIndex = 0;
+            pnlToolbar.Controls.Add(cmbSpellInsertTarget);
+
+            int colY = S(52);
+            int colH = S(536);
+
+            // Column 1: Spellbook (Parchment Icons or Compact List)
+            pnlSpellbookCol = CreateCard(0, colY, S(296), colH, true, WowPalette.CopperFlame);
+            pnlMacroWorkspace.Controls.Add(pnlSpellbookCol);
+
+            pnlSpellbookCol.Controls.Add(new Label
+            {
+                Text = "Книга заклинаний",
+                Font = new Font("Georgia", 10.6f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(10)),
+                Size = new Size(S(272), S(22))
+            });
+
+            pnlSpellbookCol.Controls.Add(new Label
+            {
+                Text = "Клик по умению подставит его в макрос",
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(32)),
+                Size = new Size(S(272), S(16))
+            });
+
+            pnlSpellbookIcons = new DoubleBufferedPanel
+            {
+                BackColor = Color.FromArgb(204, 173, 126),
+                BorderStyle = BorderStyle.FixedSingle,
+                AutoScroll = true,
+                Location = new Point(S(10), S(52)),
+                Size = new Size(S(276), S(472))
+            };
+            pnlSpellbookCol.Controls.Add(pnlSpellbookIcons);
+
+            pnlSpellbookList = new DoubleBufferedPanel
+            {
+                BackColor = Color.Transparent,
+                Visible = false,
+                Location = new Point(S(10), S(52)),
+                Size = new Size(S(276), S(472))
+            };
+            pnlSpellbookCol.Controls.Add(pnlSpellbookList);
+
+            lstSpellbook = new ListBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                DrawMode = DrawMode.OwnerDrawFixed,
+                ItemHeight = S(30),
+                IntegralHeight = false,
+                Location = new Point(0, 0),
+                Size = new Size(S(276), S(472))
+            };
+            lstSpellbook.DrawItem += LstSpellbook_DrawItem;
+            lstSpellbook.MouseClick += LstSpellbook_MouseClick;
+            pnlSpellbookList.Controls.Add(lstSpellbook);
+
+            // Column 2: Macro Builder
+            pnlMacroBuildCol = CreateCard(S(308), colY, S(364), colH, true, WowPalette.AmberGold);
+            pnlMacroWorkspace.Controls.Add(pnlMacroBuildCol);
+            BuildMacroBuilderColumn();
+
+            // Column 3: Result, Presets, Explanation, Direct Save
+            pnlMacroResultCol = CreateCard(S(684), colY, S(340), colH, true, WowPalette.GoldBright);
+            pnlMacroWorkspace.Controls.Add(pnlMacroResultCol);
+            BuildMacroResultColumn();
+
+            WireMacroRebuildEvents();
+            LayoutMacroWorkspaceColumns();
+            RebuildMacroOutput();
+        }
+
+        private void BuildMacroBuilderColumn()
+        {
+            int cw = S(340);
+
+            pnlMacroBuildCol.Controls.Add(new Label
+            {
+                Text = "Конструктор макроса",
+                Font = new Font("Georgia", 10.8f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(10)),
+                Size = new Size(cw, S(22)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            });
+
+            pnlMacroBuildCol.Controls.Add(new Label
+            {
+                Text = "Режим срабатывания:",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(34)),
+                Size = new Size(cw, S(16))
+            });
 
             rbMacroMouseover = new RadioButton
             {
                 Text = "Маусовер (@mouseover)",
-                Font = new Font("Segoe UI", 8.9f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(160), S(24))
+                Location = new Point(S(12), S(52)),
+                Size = new Size(S(168), S(22))
             };
-            pnlBuild.Controls.Add(rbMacroMouseover);
+            pnlMacroBuildCol.Controls.Add(rbMacroMouseover);
 
             rbMacroModifier = new RadioButton
             {
                 Text = "Через мод (Shift/Alt)",
-                Font = new Font("Segoe UI", 8.9f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
-                Location = new Point(S(180), ly),
-                Size = new Size(S(162), S(24))
+                Location = new Point(S(184), S(52)),
+                Size = new Size(S(172), S(22))
             };
-            pnlBuild.Controls.Add(rbMacroModifier);
+            pnlMacroBuildCol.Controls.Add(rbMacroModifier);
 
             rbMacroCombo = new RadioButton
             {
-                Text = "Маусовер + Мод (хилам)",
+                Text = "Маусовер + Мод",
                 Checked = true,
-                Font = new Font("Segoe UI", 8.9f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
-                Location = new Point(S(344), ly),
-                Size = new Size(S(188), S(24))
+                Location = new Point(S(12), S(75)),
+                Size = new Size(S(170), S(22))
             };
-            pnlBuild.Controls.Add(rbMacroCombo);
-            ly += S(30);
+            pnlMacroBuildCol.Controls.Add(rbMacroCombo);
 
-            pnlBuild.Controls.Add(new Label
+            rbMacroSequence = new RadioButton
             {
-                Text = "На кого действует (цель):",
+                Text = "Кастсеквенс (серия)",
                 Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
+                ForeColor = WowPalette.AmberGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(184), S(75)),
+                Size = new Size(S(172), S(22))
+            };
+            pnlMacroBuildCol.Controls.Add(rbMacroSequence);
+
+            pnlMacroBuildCol.Controls.Add(new Label
+            {
+                Text = "Кому применять:",
+                Font = new Font("Segoe UI", 8.3f, FontStyle.Bold),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(280), S(18))
+                Location = new Point(S(12), S(100)),
+                Size = new Size(S(170), S(16))
             });
-            pnlBuild.Controls.Add(new Label
+
+            pnlMacroBuildCol.Controls.Add(new Label
             {
-                Text = "Язык уровней (рангов):",
-                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
+                Text = "Язык уровней:",
+                Font = new Font("Segoe UI", 8.3f, FontStyle.Bold),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
-                Location = new Point(S(308), ly),
-                Size = new Size(S(224), S(18))
+                Location = new Point(S(190), S(100)),
+                Size = new Size(S(162), S(16))
             });
-            ly += S(20);
 
             cmbMacroTarget = new ComboBox
             {
@@ -2683,14 +3074,14 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(280), S(28))
+                Location = new Point(S(12), S(118)),
+                Size = new Size(S(172), S(26))
             };
-            cmbMacroTarget.Items.Add("Союзник — хил / бафф (help)");
-            cmbMacroTarget.Items.Add("Враг — урон / контроль (harm)");
+            cmbMacroTarget.Items.Add("Союзник (help)");
+            cmbMacroTarget.Items.Add("Враг (harm)");
             cmbMacroTarget.Items.Add("Любая цель (exists)");
             cmbMacroTarget.SelectedIndex = 0;
-            pnlBuild.Controls.Add(cmbMacroTarget);
+            pnlMacroBuildCol.Controls.Add(cmbMacroTarget);
 
             cmbMacroLocale = new ComboBox
             {
@@ -2698,45 +3089,52 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(S(308), ly),
-                Size = new Size(S(224), S(28))
+                Location = new Point(S(190), S(118)),
+                Size = new Size(S(162), S(26)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
             cmbMacroLocale.Items.Add("ruRU: (Уровень N)");
             cmbMacroLocale.Items.Add("enUS: (Rank N)");
             cmbMacroLocale.SelectedIndex = 0;
-            pnlBuild.Controls.Add(cmbMacroLocale);
-            ly += S(36);
+            pnlMacroBuildCol.Controls.Add(cmbMacroLocale);
 
-            pnlBuild.Controls.Add(new Label
+            // Dynamic input area (Standard vs CastSequence)
+            pnlMacroDynamic = new DoubleBufferedPanel
             {
-                Text = "1. Обычное нажатие (без модификатора):",
-                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(148)),
+                Size = new Size(cw, S(238))
+            };
+            pnlMacroBuildCol.Controls.Add(pnlMacroDynamic);
+
+            // 1. Standard inputs (Mouseover / Mod / Combo)
+            pnlMacroStandardInputs = new DoubleBufferedPanel
+            {
+                BackColor = Color.Transparent,
+                Location = new Point(0, 0),
+                Size = new Size(cw, S(238))
+            };
+            pnlMacroDynamic.Controls.Add(pnlMacroStandardInputs);
+
+            pnlMacroStandardInputs.Controls.Add(new Label
+            {
+                Text = "1. Обычное нажатие (без мода):",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(20))
+                Location = new Point(0, S(2)),
+                Size = new Size(S(246), S(17))
             });
-            ly += S(22);
-
-            pnlBuild.Controls.Add(new Label
+            pnlMacroStandardInputs.Controls.Add(new Label
             {
-                Text = "Название способности:",
-                Font = new Font("Segoe UI", 8.3f, FontStyle.Regular),
+                Text = "Уровень:",
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(360), S(18))
+                Location = new Point(S(254), S(2)),
+                Size = new Size(S(86), S(17)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
             });
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "Уровень (пусто = макс.):",
-                Font = new Font("Segoe UI", 8.3f, FontStyle.Regular),
-                ForeColor = ColMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(386), ly),
-                Size = new Size(S(146), S(18))
-            });
-            ly += S(19);
 
             txtMacroBaseSpell = new TextBox
             {
@@ -2744,10 +3142,11 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(360), S(26))
+                Location = new Point(0, S(20)),
+                Size = new Size(S(246), S(25)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            pnlBuild.Controls.Add(txtMacroBaseSpell);
+            pnlMacroStandardInputs.Controls.Add(txtMacroBaseSpell);
 
             txtMacroBaseRank = new TextBox
             {
@@ -2755,27 +3154,15 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(386), ly),
-                Size = new Size(S(146), S(26))
+                Location = new Point(S(254), S(20)),
+                Size = new Size(S(86), S(25)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
-            pnlBuild.Controls.Add(txtMacroBaseRank);
-            ly += S(34);
+            pnlMacroStandardInputs.Controls.Add(txtMacroBaseRank);
 
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "2. С модификатором 1 (другой спелл или уровень):",
-                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
-                ForeColor = ColGold,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(20))
-            });
-            ly += S(22);
-
-            pnlBuild.Controls.Add(new Label { Text = "Мод:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(16), ly), Size = new Size(S(94), S(18)) });
-            pnlBuild.Controls.Add(new Label { Text = "Способность (пусто = та же, но другой ур.):", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(118), ly), Size = new Size(S(260), S(18)) });
-            pnlBuild.Controls.Add(new Label { Text = "Уровень:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(386), ly), Size = new Size(S(146), S(18)) });
-            ly += S(19);
+            pnlMacroStandardInputs.Controls.Add(new Label { Text = "2. Мод 1:", Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = ColGold, BackColor = Color.Transparent, Location = new Point(0, S(51)), Size = new Size(S(78), S(17)) });
+            pnlMacroStandardInputs.Controls.Add(new Label { Text = "Способность (пусто = та же):", Font = new Font("Segoe UI", 8.1f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(84), S(51)), Size = new Size(S(164), S(17)) });
+            pnlMacroStandardInputs.Controls.Add(new Label { Text = "Уровень:", Font = new Font("Segoe UI", 8.1f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(254), S(51)), Size = new Size(S(86), S(17)), Anchor = AnchorStyles.Top | AnchorStyles.Right });
 
             cmbMacroMod1Key = new ComboBox
             {
@@ -2783,12 +3170,12 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(94), S(28))
+                Location = new Point(0, S(69)),
+                Size = new Size(S(78), S(26))
             };
             cmbMacroMod1Key.Items.AddRange(new object[] { "Shift", "Alt", "Ctrl" });
             cmbMacroMod1Key.SelectedIndex = 0;
-            pnlBuild.Controls.Add(cmbMacroMod1Key);
+            pnlMacroStandardInputs.Controls.Add(cmbMacroMod1Key);
 
             txtMacroMod1Spell = new TextBox
             {
@@ -2796,10 +3183,11 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(118), ly),
-                Size = new Size(S(258), S(26))
+                Location = new Point(S(84), S(69)),
+                Size = new Size(S(162), S(25)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            pnlBuild.Controls.Add(txtMacroMod1Spell);
+            pnlMacroStandardInputs.Controls.Add(txtMacroMod1Spell);
 
             txtMacroMod1Rank = new TextBox
             {
@@ -2807,27 +3195,15 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(386), ly),
-                Size = new Size(S(146), S(26))
+                Location = new Point(S(254), S(69)),
+                Size = new Size(S(86), S(25)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
-            pnlBuild.Controls.Add(txtMacroMod1Rank);
-            ly += S(34);
+            pnlMacroStandardInputs.Controls.Add(txtMacroMod1Rank);
 
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "3. С модификатором 2 (необязательно):",
-                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
-                ForeColor = WowPalette.GoldMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(20))
-            });
-            ly += S(22);
-
-            pnlBuild.Controls.Add(new Label { Text = "Мод 2:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(16), ly), Size = new Size(S(94), S(18)) });
-            pnlBuild.Controls.Add(new Label { Text = "Способность:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(118), ly), Size = new Size(S(260), S(18)) });
-            pnlBuild.Controls.Add(new Label { Text = "Уровень:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(386), ly), Size = new Size(S(146), S(18)) });
-            ly += S(19);
+            pnlMacroStandardInputs.Controls.Add(new Label { Text = "3. Мод 2:", Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = WowPalette.GoldMuted, BackColor = Color.Transparent, Location = new Point(0, S(101)), Size = new Size(S(78), S(17)) });
+            pnlMacroStandardInputs.Controls.Add(new Label { Text = "Способность (опц.):", Font = new Font("Segoe UI", 8.1f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(84), S(101)), Size = new Size(S(164), S(17)) });
+            pnlMacroStandardInputs.Controls.Add(new Label { Text = "Уровень:", Font = new Font("Segoe UI", 8.1f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(254), S(101)), Size = new Size(S(86), S(17)), Anchor = AnchorStyles.Top | AnchorStyles.Right });
 
             cmbMacroMod2Key = new ComboBox
             {
@@ -2835,12 +3211,12 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(94), S(28))
+                Location = new Point(0, S(119)),
+                Size = new Size(S(78), S(26))
             };
             cmbMacroMod2Key.Items.AddRange(new object[] { "Нет", "Alt", "Ctrl", "Shift" });
             cmbMacroMod2Key.SelectedIndex = 0;
-            pnlBuild.Controls.Add(cmbMacroMod2Key);
+            pnlMacroStandardInputs.Controls.Add(cmbMacroMod2Key);
 
             txtMacroMod2Spell = new TextBox
             {
@@ -2848,10 +3224,11 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(118), ly),
-                Size = new Size(S(258), S(26))
+                Location = new Point(S(84), S(119)),
+                Size = new Size(S(162), S(25)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            pnlBuild.Controls.Add(txtMacroMod2Spell);
+            pnlMacroStandardInputs.Controls.Add(txtMacroMod2Spell);
 
             txtMacroMod2Rank = new TextBox
             {
@@ -2859,148 +3236,301 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(386), ly),
-                Size = new Size(S(146), S(26))
+                Location = new Point(S(254), S(119)),
+                Size = new Size(S(86), S(25)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
-            pnlBuild.Controls.Add(txtMacroMod2Rank);
-            ly += S(34);
+            pnlMacroStandardInputs.Controls.Add(txtMacroMod2Rank);
 
-            chkMacroTooltip = new CheckBox
+            pnlMacroStandardInputs.Controls.Add(new Label
             {
-                Text = "#showtooltip — авто-иконка и описание способности на панели",
-                Checked = true,
-                ForeColor = ColText,
+                Text = "Подсказка: пустой «Уровень» = максимальный изученный ранг. Если «Способность» у Мода 1 пустая, а Ур.=1 — сработает пониженный ранг того же спелла для экономии маны или быстрой подхилки.",
+                Font = new Font("Segoe UI", 8.1f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.FromArgb(24, 21, 18),
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(S(6), S(5), S(6), S(5)),
+                Location = new Point(0, S(156)),
+                Size = new Size(cw, S(76)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            });
+
+            // 2. CastSequence inputs
+            pnlMacroSequenceInputs = new DoubleBufferedPanel
+            {
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(23))
+                Visible = false,
+                Location = new Point(0, 0),
+                Size = new Size(cw, S(238))
             };
-            pnlBuild.Controls.Add(chkMacroTooltip);
-            ly += S(25);
+            pnlMacroDynamic.Controls.Add(pnlMacroSequenceInputs);
 
-            chkMacroSelf = new CheckBox
+            pnlMacroSequenceInputs.Controls.Add(new Label
             {
-                Text = "На себя [@player], если никого нет под курсором и в таргете",
-                Checked = true,
-                ForeColor = ColText,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(23))
-            };
-            pnlBuild.Controls.Add(chkMacroSelf);
-            ly += S(25);
-
-            chkMacroStopCast = new CheckBox
-            {
-                Text = "/stopcasting — прерывать текущий каст (срочный диспел / сбитие)",
-                Checked = false,
-                ForeColor = ColText,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(23))
-            };
-            pnlBuild.Controls.Add(chkMacroStopCast);
-            ly += S(25);
-
-            chkMacroStartAttack = new CheckBox
-            {
-                Text = "/startattack — включать автоатаку (только для цели «Враг»)",
-                Checked = false,
-                ForeColor = ColText,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(23))
-            };
-            pnlBuild.Controls.Add(chkMacroStartAttack);
-            ly += S(25);
-
-            chkMacroTrinkets = new CheckBox
-            {
-                Text = "/use 13 и /use 14 — прожимать оба тринкета перед кастом (бурст)",
-                Checked = false,
-                ForeColor = ColText,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(lw, S(23))
-            };
-            pnlBuild.Controls.Add(chkMacroTrinkets);
-
-            pnlViewMacros.Controls.Add(pnlBuild);
-
-            // Right Card: Presets (9 classes) + Output + Scenario Explanation + Save directly to WoW
-            WowPanel pnlOut = CreateCard(rightX, topY, rightW, cardH, true, WowPalette.GoldBright);
-            int rw = rightW - S(32);
-            int ry = S(14);
-
-            pnlOut.Controls.Add(new Label
-            {
-                Text = "Готовый макрос, разбор и запись в игру",
-                Font = new Font("Georgia", 11.4f, FontStyle.Bold),
+                Text = "Добавить шаг в /castsequence:",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(26))
+                Location = new Point(0, S(2)),
+                Size = new Size(S(210), S(17))
             });
-            ry += S(30);
 
-            pnlOut.Controls.Add(new Label
+            lblSeqRank = new Label
             {
-                Text = "Класс:",
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Text = "Ур.:",
+                Font = new Font("Segoe UI", 8.1f),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Location = new Point(S(16), ry),
-                Size = new Size(S(58), S(28))
+                Location = new Point(S(216), S(2)),
+                Size = new Size(S(48), S(17))
+            };
+            pnlMacroSequenceInputs.Controls.Add(lblSeqRank);
+
+            txtSeqSpell = new TextBox
+            {
+                Text = string.Empty,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(0, S(20)),
+                Size = new Size(S(210), S(24))
+            };
+            pnlMacroSequenceInputs.Controls.Add(txtSeqSpell);
+
+            txtSeqRank = new TextBox
+            {
+                Text = string.Empty,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(S(216), S(20)),
+                Size = new Size(S(48), S(24))
+            };
+            pnlMacroSequenceInputs.Controls.Add(txtSeqRank);
+
+            btnSeqAdd = CreateButton("+ Доб.", S(270), S(19), S(70), S(26), WowButtonStyle.AmberGold);
+            btnSeqAdd.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
+            btnSeqAdd.Click += delegate
+            {
+                AddSequenceStep(txtSeqSpell.Text, txtSeqRank.Text);
+                txtSeqSpell.Text = string.Empty;
+                txtSeqRank.Text = string.Empty;
+                txtSeqSpell.Focus();
+            };
+            pnlMacroSequenceInputs.Controls.Add(btnSeqAdd);
+
+            pnlMacroSequenceInputs.Controls.Add(new Label
+            {
+                Text = "Очередь нажатий (срабатывают по кругу):",
+                Font = new Font("Segoe UI", 8.3f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(0, S(49)),
+                Size = new Size(cw, S(16))
             });
 
-            cmbMacroClass = new ComboBox
+            lstSeqSteps = new ListBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                IntegralHeight = false,
+                Location = new Point(0, S(67)),
+                Size = new Size(S(264), S(96))
+            };
+            pnlMacroSequenceInputs.Controls.Add(lstSeqSteps);
+
+            btnSeqUp = CreateButton("↑ Вверх", S(270), S(67), S(70), S(22), WowButtonStyle.DarkIron);
+            btnSeqUp.Font = new Font("Segoe UI", 8f, FontStyle.Regular);
+            btnSeqUp.Click += delegate { MoveSequenceStep(-1); };
+            pnlMacroSequenceInputs.Controls.Add(btnSeqUp);
+
+            btnSeqDown = CreateButton("↓ Вниз", S(270), S(91), S(70), S(22), WowButtonStyle.DarkIron);
+            btnSeqDown.Font = new Font("Segoe UI", 8f, FontStyle.Regular);
+            btnSeqDown.Click += delegate { MoveSequenceStep(1); };
+            pnlMacroSequenceInputs.Controls.Add(btnSeqDown);
+
+            btnSeqRemove = CreateButton("Убрать", S(270), S(115), S(70), S(22), WowButtonStyle.Danger);
+            btnSeqRemove.Font = new Font("Segoe UI", 8f, FontStyle.Regular);
+            btnSeqRemove.Click += delegate { RemoveSelectedSequenceStep(); };
+            pnlMacroSequenceInputs.Controls.Add(btnSeqRemove);
+
+            btnSeqClear = CreateButton("Очистить", S(270), S(139), S(70), S(22), WowButtonStyle.DarkIron);
+            btnSeqClear.Font = new Font("Segoe UI", 8f, FontStyle.Regular);
+            btnSeqClear.Click += delegate
+            {
+                currentSeqSteps.Clear();
+                RefreshSequenceListBox();
+                RebuildMacroOutput();
+            };
+            pnlMacroSequenceInputs.Controls.Add(btnSeqClear);
+
+            pnlMacroSequenceInputs.Controls.Add(new Label
+            {
+                Text = "Сброс серии на 1-й шаг (reset=...):",
+                Font = new Font("Segoe UI", 8.3f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(0, S(169)),
+                Size = new Size(cw, S(16))
+            });
+
+            chkSeqResetTarget = new CheckBox
+            {
+                Text = "смена цели",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.2f),
+                Location = new Point(0, S(187)),
+                Size = new Size(S(102), S(22))
+            };
+            pnlMacroSequenceInputs.Controls.Add(chkSeqResetTarget);
+
+            chkSeqResetCombat = new CheckBox
+            {
+                Text = "выход из боя",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.2f),
+                Location = new Point(S(104), S(187)),
+                Size = new Size(S(118), S(22))
+            };
+            pnlMacroSequenceInputs.Controls.Add(chkSeqResetCombat);
+
+            lblSeqResetSec = new Label
+            {
+                Text = "сек:",
+                Font = new Font("Segoe UI", 8.2f),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(232), S(189)),
+                Size = new Size(S(32), S(18))
+            };
+            pnlMacroSequenceInputs.Controls.Add(lblSeqResetSec);
+
+            nudSeqResetSec = new NumericUpDown
+            {
+                Minimum = 0,
+                Maximum = 120,
+                Value = 8,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(S(268), S(187)),
+                Size = new Size(S(64), S(22))
+            };
+            pnlMacroSequenceInputs.Controls.Add(nudSeqResetSec);
+
+            pnlMacroSequenceInputs.Controls.Add(new Label
+            {
+                Text = "Мод:",
+                Font = new Font("Segoe UI", 8.2f),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(0, S(215)),
+                Size = new Size(S(38), S(18))
+            });
+
+            cmbSeqResetMod = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = ColInput,
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(S(78), ry),
-                Size = new Size(S(184), S(28))
+                Location = new Point(S(40), S(212)),
+                Size = new Size(S(88), S(24))
             };
-            string[] classes = MacroBuilder.GetClassNames();
-            for (int i = 0; i < classes.Length; i++) cmbMacroClass.Items.Add(classes[i]);
-            cmbMacroClass.SelectedIndex = 0;
-            cmbMacroClass.SelectedIndexChanged += delegate { RefreshClassPresetButtons(); };
-            pnlOut.Controls.Add(cmbMacroClass);
+            cmbSeqResetMod.Items.AddRange(new object[] { "Нет", "shift", "ctrl", "alt" });
+            cmbSeqResetMod.SelectedIndex = 0;
+            pnlMacroSequenceInputs.Controls.Add(cmbSeqResetMod);
 
-            pnlOut.Controls.Add(new Label
+            chkSeqMouseover = new CheckBox
             {
-                Text = "Пресеты (1 клик):",
-                Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
-                ForeColor = ColMuted,
+                Text = "@mouseover для серии",
+                Checked = false,
+                ForeColor = ColText,
                 BackColor = Color.Transparent,
-                TextAlign = ContentAlignment.MiddleRight,
-                Location = new Point(S(268), ry),
-                Size = new Size(rw - S(252), S(28))
+                Font = new Font("Segoe UI", 8.2f),
+                Location = new Point(S(136), S(213)),
+                Size = new Size(S(204), S(22))
+            };
+            pnlMacroSequenceInputs.Controls.Add(chkSeqMouseover);
+
+            // Directives & Options
+            pnlMacroBuildCol.Controls.Add(new Label
+            {
+                Text = "Дополнительные директивы WoW 3.3.5a:",
+                Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(392)),
+                Size = new Size(cw, S(17))
             });
-            ry += S(32);
 
-            int pBtnW = (rw - S(10)) / 2;
-            int pBtnH = S(30);
+            chkMacroTooltip = new CheckBox
+            {
+                Text = "#showtooltip",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.4f),
+                Location = new Point(S(12), S(412)),
+                Size = new Size(S(112), S(22))
+            };
+            pnlMacroBuildCol.Controls.Add(chkMacroTooltip);
 
-            btnMacroPresets[0] = CreateButton("", S(16), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
-            btnMacroPresets[0].Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
-            btnMacroPresets[0].Click += delegate { OnPresetButtonClicked(0); };
-            pnlOut.Controls.Add(btnMacroPresets[0]);
+            chkMacroSelf = new CheckBox
+            {
+                Text = "[@player] себе",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.4f),
+                Location = new Point(S(128), S(412)),
+                Size = new Size(S(122), S(22))
+            };
+            pnlMacroBuildCol.Controls.Add(chkMacroSelf);
 
-            btnMacroPresets[1] = CreateButton("", S(16) + pBtnW + S(10), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
-            btnMacroPresets[1].Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
-            btnMacroPresets[1].Click += delegate { OnPresetButtonClicked(1); };
-            pnlOut.Controls.Add(btnMacroPresets[1]);
-            ry += S(34);
+            chkMacroStopCast = new CheckBox
+            {
+                Text = "/stopcasting",
+                Checked = false,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.4f),
+                Location = new Point(S(252), S(412)),
+                Size = new Size(S(104), S(22))
+            };
+            pnlMacroBuildCol.Controls.Add(chkMacroStopCast);
 
-            btnMacroPresets[2] = CreateButton("", S(16), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
-            btnMacroPresets[2].Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
-            btnMacroPresets[2].Click += delegate { OnPresetButtonClicked(2); };
-            pnlOut.Controls.Add(btnMacroPresets[2]);
+            chkMacroStartAttack = new CheckBox
+            {
+                Text = "/startattack",
+                Checked = false,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.4f),
+                Location = new Point(S(12), S(438)),
+                Size = new Size(S(112), S(22))
+            };
+            pnlMacroBuildCol.Controls.Add(chkMacroStartAttack);
 
-            WowButton btnMacroClear = CreateButton("Очистить поля", S(16) + pBtnW + S(10), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
-            btnMacroClear.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+            chkMacroTrinkets = new CheckBox
+            {
+                Text = "/use 13 и /use 14 (аксессуары)",
+                Checked = false,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI", 8.4f),
+                Location = new Point(S(128), S(438)),
+                Size = new Size(S(228), S(22))
+            };
+            pnlMacroBuildCol.Controls.Add(chkMacroTrinkets);
+
+            WowButton btnMacroClear = CreateButton("Очистить форму", S(12), S(476), S(148), S(36), WowButtonStyle.DarkIron);
+            btnMacroClear.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
             btnMacroClear.Click += delegate
             {
                 suppressMacroUpdate = true;
@@ -3013,13 +3543,84 @@ namespace WowAddonCleanerSuite
                     txtMacroMod2Spell.Text = string.Empty;
                     txtMacroMod2Rank.Text = string.Empty;
                     cmbMacroMod2Key.SelectedIndex = 0;
+                    currentSeqSteps.Clear();
+                    RefreshSequenceListBox();
                     lblMacroCopyStatus.Text = string.Empty;
                 }
                 finally { suppressMacroUpdate = false; }
                 RebuildMacroOutput();
             };
-            pnlOut.Controls.Add(btnMacroClear);
-            ry += S(36);
+            pnlMacroBuildCol.Controls.Add(btnMacroClear);
+
+            pnlMacroBuildCol.Controls.Add(new Label
+            {
+                Text = "Макрос пересчитывается\nавтоматически при вводе",
+                Font = new Font("Segoe UI", 8.1f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(170), S(477)),
+                Size = new Size(S(184), S(34))
+            });
+        }
+
+        private void BuildMacroResultColumn()
+        {
+            int cw = S(316);
+
+            pnlMacroResultCol.Controls.Add(new Label
+            {
+                Text = "Пресеты (в 1 клик):",
+                Font = new Font("Georgia", 10.2f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(10)),
+                Size = new Size(cw, S(20))
+            });
+
+            for (int i = 0; i < 4; i++)
+            {
+                int capturedIdx = i;
+                btnMacroPresets[i] = CreateButton("", S(12), S(34), S(154), S(26), WowButtonStyle.DarkIron);
+                btnMacroPresets[i].Font = new Font("Segoe UI", 8.2f, FontStyle.Regular);
+                btnMacroPresets[i].Click += delegate { OnPresetButtonClicked(capturedIdx); };
+                pnlMacroResultCol.Controls.Add(btnMacroPresets[i]);
+            }
+
+            pnlMacroResultCol.Controls.Add(new Label
+            {
+                Text = "Готовый макрос:",
+                Font = new Font("Segoe UI", 8.7f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(96)),
+                Size = new Size(S(150), S(20))
+            });
+
+            WowButton btnMacroCopy = CreateButton("Скопировать", S(214), S(92), S(114), S(26), WowButtonStyle.AmberGold);
+            btnMacroCopy.Font = new Font("Segoe UI", 8.6f, FontStyle.Bold);
+            btnMacroCopy.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnMacroCopy.Click += delegate
+            {
+                string txt = txtMacroOutput.Text;
+                if (string.IsNullOrWhiteSpace(txt))
+                {
+                    lblMacroCopyStatus.ForeColor = ColWarn;
+                    lblMacroCopyStatus.Text = "Сначала добавьте заклинание.";
+                    return;
+                }
+                try
+                {
+                    Clipboard.SetText(txt);
+                    lblMacroCopyStatus.ForeColor = ColGood;
+                    lblMacroCopyStatus.Text = "Скопировано! В WoW нажмите /m и Ctrl+V.";
+                }
+                catch (Exception ex)
+                {
+                    lblMacroCopyStatus.ForeColor = ColErr;
+                    lblMacroCopyStatus.Text = "Ошибка буфера: " + ex.Message;
+                }
+            };
+            pnlMacroResultCol.Controls.Add(btnMacroCopy);
 
             txtMacroOutput = new TextBox
             {
@@ -3028,35 +3629,34 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Consolas", 9.6f, FontStyle.Regular),
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(94))
+                Font = new Font("Consolas", 9.1f, FontStyle.Regular),
+                Location = new Point(S(12), S(122)),
+                Size = new Size(cw, S(92)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            pnlOut.Controls.Add(txtMacroOutput);
-            ry += S(98);
+            pnlMacroResultCol.Controls.Add(txtMacroOutput);
 
             lblMacroLength = new Label
             {
                 Text = "Длина: 0 / 255 символов",
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 ForeColor = ColGood,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(22))
+                Location = new Point(S(12), S(218)),
+                Size = new Size(cw, S(18)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            pnlOut.Controls.Add(lblMacroLength);
-            ry += S(24);
+            pnlMacroResultCol.Controls.Add(lblMacroLength);
 
-            pnlOut.Controls.Add(new Label
+            pnlMacroResultCol.Controls.Add(new Label
             {
-                Text = "Как сработает макрос (сценарии использования):",
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                Text = "Что сделает и сценарии использования:",
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(20))
+                Location = new Point(S(12), S(240)),
+                Size = new Size(cw, S(18))
             });
-            ry += S(21);
 
             txtMacroExplain = new TextBox
             {
@@ -3066,62 +3666,33 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.FromArgb(24, 21, 18),
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(128)),
-                TabStop = false
+                Font = new Font("Segoe UI", 8.3f, FontStyle.Regular),
+                Location = new Point(S(12), S(260)),
+                Size = new Size(cw, S(146)),
+                TabStop = false,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            pnlOut.Controls.Add(txtMacroExplain);
-            ry += S(133);
+            pnlMacroResultCol.Controls.Add(txtMacroExplain);
 
-            WowButton btnMacroCopy = CreateButton("Копировать макрос в буфер", S(16), ry, rw, S(34), WowButtonStyle.Emerald);
-            btnMacroCopy.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            btnMacroCopy.Click += delegate
+            pnlMacroResultCol.Controls.Add(new Label
             {
-                string txt = txtMacroOutput.Text;
-                if (string.IsNullOrWhiteSpace(txt))
-                {
-                    lblMacroCopyStatus.ForeColor = ColWarn;
-                    lblMacroCopyStatus.Text = "Сначала введите название способности.";
-                    return;
-                }
-                try
-                {
-                    Clipboard.SetText(txt);
-                    lblMacroCopyStatus.ForeColor = ColGood;
-                    lblMacroCopyStatus.Text = "Скопировано! Откройте /m в игре и нажмите Ctrl+V.";
-                }
-                catch (Exception ex)
-                {
-                    lblMacroCopyStatus.ForeColor = ColErr;
-                    lblMacroCopyStatus.Text = "Ошибка буфера: " + ex.Message;
-                }
-            };
-            pnlOut.Controls.Add(btnMacroCopy);
-            ry += S(38);
-
-            lblMacroCopyStatus = new Label
-            {
-                Text = string.Empty,
+                Text = "Записать в игру (macros-cache.txt):",
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-                ForeColor = ColGood,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(20))
-            };
-            pnlOut.Controls.Add(lblMacroCopyStatus);
-            ry += S(22);
-
-            pnlOut.Controls.Add(new Label
-            {
-                Text = "Записать напрямую в WoW (macros-cache.txt):",
-                Font = new Font("Segoe UI", 8.7f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(20))
+                Location = new Point(S(12), S(412)),
+                Size = new Size(cw, S(18))
             });
-            ry += S(22);
+
+            pnlMacroResultCol.Controls.Add(new Label
+            {
+                Text = "Имя:",
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(437)),
+                Size = new Size(S(36), S(18))
+            });
 
             txtMacroSaveName = new TextBox
             {
@@ -3130,10 +3701,20 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(16), ry),
-                Size = new Size(S(102), S(28))
+                Location = new Point(S(50), S(434)),
+                Size = new Size(S(108), S(24))
             };
-            pnlOut.Controls.Add(txtMacroSaveName);
+            pnlMacroResultCol.Controls.Add(txtMacroSaveName);
+
+            pnlMacroResultCol.Controls.Add(new Label
+            {
+                Text = "Перс:",
+                Font = new Font("Segoe UI", 8.2f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(164), S(437)),
+                Size = new Size(S(40), S(18))
+            });
 
             cmbMacroSaveTarget = new ComboBox
             {
@@ -3141,18 +3722,33 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(S(124), ry),
-                Size = new Size(rw - S(220), S(28))
+                Location = new Point(S(206), S(433)),
+                Size = new Size(S(122), S(26)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            pnlOut.Controls.Add(cmbMacroSaveTarget);
+            pnlMacroResultCol.Controls.Add(cmbMacroSaveTarget);
 
-            WowButton btnMacroWriteWow = CreateButton("В игру", S(16) + rw - S(104), ry - S(1), S(104), S(30), WowButtonStyle.AmberGold);
-            btnMacroWriteWow.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            WowButton btnMacroWriteWow = CreateButton("Сохранить макрос в WoW (с бэкапом)", S(12), S(466), cw, S(34), WowButtonStyle.Emerald);
+            btnMacroWriteWow.Font = new Font("Segoe UI", 9.1f, FontStyle.Bold);
+            btnMacroWriteWow.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             btnMacroWriteWow.Click += BtnMacroWriteWow_Click;
-            pnlOut.Controls.Add(btnMacroWriteWow);
+            pnlMacroResultCol.Controls.Add(btnMacroWriteWow);
 
-            pnlViewMacros.Controls.Add(pnlOut);
+            lblMacroCopyStatus = new Label
+            {
+                Text = string.Empty,
+                Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
+                ForeColor = ColGood,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(504)),
+                Size = new Size(cw, S(22)),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            pnlMacroResultCol.Controls.Add(lblMacroCopyStatus);
+        }
 
+        private void WireMacroRebuildEvents()
+        {
             EventHandler rebuildHandler = delegate
             {
                 if (!suppressMacroUpdate) RebuildMacroOutput();
@@ -3160,8 +3756,13 @@ namespace WowAddonCleanerSuite
             rbMacroMouseover.CheckedChanged += rebuildHandler;
             rbMacroModifier.CheckedChanged += rebuildHandler;
             rbMacroCombo.CheckedChanged += rebuildHandler;
+            rbMacroSequence.CheckedChanged += rebuildHandler;
             cmbMacroTarget.SelectedIndexChanged += rebuildHandler;
-            cmbMacroLocale.SelectedIndexChanged += rebuildHandler;
+            cmbMacroLocale.SelectedIndexChanged += delegate
+            {
+                RefreshSequenceListBox();
+                if (!suppressMacroUpdate) RebuildMacroOutput();
+            };
             txtMacroBaseSpell.TextChanged += rebuildHandler;
             txtMacroBaseRank.TextChanged += rebuildHandler;
             cmbMacroMod1Key.SelectedIndexChanged += rebuildHandler;
@@ -3170,14 +3771,16 @@ namespace WowAddonCleanerSuite
             cmbMacroMod2Key.SelectedIndexChanged += rebuildHandler;
             txtMacroMod2Spell.TextChanged += rebuildHandler;
             txtMacroMod2Rank.TextChanged += rebuildHandler;
+            chkSeqResetTarget.CheckedChanged += rebuildHandler;
+            chkSeqResetCombat.CheckedChanged += rebuildHandler;
+            nudSeqResetSec.ValueChanged += rebuildHandler;
+            cmbSeqResetMod.SelectedIndexChanged += rebuildHandler;
+            chkSeqMouseover.CheckedChanged += rebuildHandler;
             chkMacroTooltip.CheckedChanged += rebuildHandler;
             chkMacroSelf.CheckedChanged += rebuildHandler;
             chkMacroStopCast.CheckedChanged += rebuildHandler;
             chkMacroStartAttack.CheckedChanged += rebuildHandler;
             chkMacroTrinkets.CheckedChanged += rebuildHandler;
-
-            RefreshClassPresetButtons();
-            RebuildMacroOutput();
         }
 
         private async void EnsureMacrosInitializedAsync()
@@ -3188,23 +3791,500 @@ namespace WowAddonCleanerSuite
             string wowDir = await ResolveWowDirAsync();
             if (this.IsDisposed || string.IsNullOrEmpty(wowDir)) return;
 
-            List<WowMacroTarget> targets = await Task.Run(() => MacroFileStore.DiscoverTargets(wowDir));
+            Task<List<WowMacroTarget>> targetsTask = Task.Run(() => MacroFileStore.DiscoverTargets(wowDir));
+            Task iconsTask = PreloadMacroIconsAsync(wowDir);
+
+            List<WowMacroTarget> targets = await targetsTask;
+            if (!this.IsDisposed && targets != null)
+            {
+                macroSaveTargets = targets;
+                cmbMacroSaveTarget.Items.Clear();
+                for (int i = 0; i < macroSaveTargets.Count; i++)
+                {
+                    cmbMacroSaveTarget.Items.Add(macroSaveTargets[i]);
+                }
+                if (cmbMacroSaveTarget.Items.Count > 0) cmbMacroSaveTarget.SelectedIndex = 0;
+            }
+
+            await iconsTask;
+        }
+
+        private async Task PreloadMacroIconsAsync(string wowDir)
+        {
+            if (macroIconsLoaded || string.IsNullOrEmpty(wowDir)) return;
+            macroIconsLoaded = true;
+
+            List<WowClassProfile> profiles = MacroBuilder.GetAllClassProfiles();
+            Dictionary<string, Image> batch = await Task.Run(() =>
+            {
+                var map = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+                int iconSize = S(56);
+                for (int i = 0; i < profiles.Count; i++)
+                {
+                    WowClassProfile p = profiles[i];
+                    if (!map.ContainsKey(p.IconName))
+                    {
+                        map[p.IconName] = WowIconCache.GetIcon(wowDir, p.IconName, p.ClassColor, p.Name, iconSize);
+                    }
+                    for (int j = 0; j < p.Spells.Count; j++)
+                    {
+                        ClassSpellEntry sp = p.Spells[j];
+                        if (!map.ContainsKey(sp.IconName))
+                        {
+                            map[sp.IconName] = WowIconCache.GetIcon(wowDir, sp.IconName, sp.FallbackColor, sp.Name, iconSize);
+                        }
+                    }
+                }
+                return map;
+            });
+
             if (this.IsDisposed) return;
 
-            macroSaveTargets = targets ?? new List<WowMacroTarget>();
-            cmbMacroSaveTarget.Items.Clear();
-            for (int i = 0; i < macroSaveTargets.Count; i++)
+            foreach (KeyValuePair<string, Image> kv in batch)
             {
-                cmbMacroSaveTarget.Items.Add(macroSaveTargets[i]);
+                loadedMacroIcons[kv.Key] = kv.Value;
             }
-            if (cmbMacroSaveTarget.Items.Count > 0) cmbMacroSaveTarget.SelectedIndex = 0;
+
+            RefreshMacroIconsInUi();
+        }
+
+        private Image GetCachedMacroIcon(string iconName)
+        {
+            if (string.IsNullOrEmpty(iconName)) return null;
+            Image img;
+            if (loadedMacroIcons.TryGetValue(iconName, out img)) return img;
+            return null;
+        }
+
+        private void RefreshMacroIconsInUi()
+        {
+            if (classPickerCards != null)
+            {
+                for (int i = 0; i < classPickerCards.Length; i++)
+                {
+                    if (classPickerCards[i] != null) classPickerCards[i].Invalidate();
+                }
+            }
+            if (picWorkspaceClassIcon != null) picWorkspaceClassIcon.Invalidate();
+            if (pnlSpellbookIcons != null)
+            {
+                foreach (Control ctrl in pnlSpellbookIcons.Controls) ctrl.Invalidate();
+            }
+        }
+
+        private void ShowMacroClassPicker()
+        {
+            pnlMacroWorkspace.Visible = false;
+            pnlMacroClassPicker.Visible = true;
+        }
+
+        private void OpenMacroClassWorkspace(WowClassProfile profile, bool startInListMode, bool startInSequenceMode)
+        {
+            selectedClassProfile = profile;
+            hoveredSpellKey = null;
+            selectedSpellKey = null;
+
+            bool hasClass = (profile != null);
+            btnSpellViewIcons.Visible = hasClass;
+            btnSpellViewList.Visible = hasClass;
+            lblSpellInsertTarget.Visible = hasClass;
+            cmbSpellInsertTarget.Visible = hasClass;
+            picWorkspaceClassIcon.Visible = hasClass;
+
+            if (hasClass)
+            {
+                lblWorkspaceClass.Location = new Point(S(192), S(8));
+                lblWorkspaceClass.Text = "Класс: " + profile.Name;
+                lblWorkspaceClass.ForeColor = profile.ClassColor;
+                PopulateSpellbookControls(profile);
+                SetSpellbookViewMode(startInListMode);
+            }
+            else
+            {
+                lblWorkspaceClass.Location = new Point(S(156), S(8));
+                lblWorkspaceClass.Text = "Кастомный макрос (своё заклинание)";
+                lblWorkspaceClass.ForeColor = ColGold;
+            }
+
+            LayoutMacroWorkspaceColumns();
+            RefreshClassPresetButtons();
+
+            if (startInSequenceMode)
+            {
+                OnPresetButtonClicked(3);
+            }
+            else if (hasClass && currentClassPresets.Count > 0)
+            {
+                OnPresetButtonClicked(0);
+            }
+            else
+            {
+                RebuildMacroOutput();
+            }
+
+            pnlMacroClassPicker.Visible = false;
+            pnlMacroWorkspace.Visible = true;
+            picWorkspaceClassIcon.Invalidate();
+        }
+
+        private void LayoutMacroWorkspaceColumns()
+        {
+            int colY = S(52);
+            int colH = S(536);
+
+            if (selectedClassProfile != null)
+            {
+                pnlSpellbookCol.Visible = true;
+                pnlMacroBuildCol.Location = new Point(S(308), colY);
+                pnlMacroBuildCol.Size = new Size(S(364), colH);
+                pnlMacroResultCol.Location = new Point(S(684), colY);
+                pnlMacroResultCol.Size = new Size(S(340), colH);
+            }
+            else
+            {
+                pnlSpellbookCol.Visible = false;
+                pnlMacroBuildCol.Location = new Point(0, colY);
+                pnlMacroBuildCol.Size = new Size(S(504), colH);
+                pnlMacroResultCol.Location = new Point(S(520), colY);
+                pnlMacroResultCol.Size = new Size(S(504), colH);
+            }
+
+            int buildW = pnlMacroBuildCol.Width - S(24);
+            pnlMacroDynamic.Bounds = new Rectangle(S(12), S(148), buildW, S(238));
+            pnlMacroStandardInputs.Bounds = new Rectangle(0, 0, buildW, S(238));
+            pnlMacroSequenceInputs.Bounds = new Rectangle(0, 0, buildW, S(238));
+
+            int rightBtnW = S(70);
+            int rankW = S(48);
+            int gap = S(6);
+            int seqSpellW = buildW - rightBtnW - rankW - gap * 2;
+            txtSeqSpell.Bounds = new Rectangle(0, S(20), seqSpellW, S(24));
+            lblSeqRank.Bounds = new Rectangle(seqSpellW + gap, S(2), rankW, S(17));
+            txtSeqRank.Bounds = new Rectangle(seqSpellW + gap, S(20), rankW, S(24));
+            btnSeqAdd.Bounds = new Rectangle(buildW - rightBtnW, S(19), rightBtnW, S(26));
+
+            int listW = buildW - rightBtnW - gap;
+            lstSeqSteps.Bounds = new Rectangle(0, S(67), listW, S(96));
+            btnSeqUp.Bounds = new Rectangle(buildW - rightBtnW, S(67), rightBtnW, S(22));
+            btnSeqDown.Bounds = new Rectangle(buildW - rightBtnW, S(91), rightBtnW, S(22));
+            btnSeqRemove.Bounds = new Rectangle(buildW - rightBtnW, S(115), rightBtnW, S(22));
+            btnSeqClear.Bounds = new Rectangle(buildW - rightBtnW, S(139), rightBtnW, S(22));
+
+            int nudW = S(64);
+            int secLblW = S(32);
+            nudSeqResetSec.Bounds = new Rectangle(buildW - nudW, S(187), nudW, S(22));
+            lblSeqResetSec.Bounds = new Rectangle(buildW - nudW - secLblW - S(4), S(189), secLblW, S(18));
+            chkSeqMouseover.Bounds = new Rectangle(S(136), S(213), buildW - S(136), S(22));
+
+            int pW = (pnlMacroResultCol.Width - S(32)) / 2;
+            int pH = S(26);
+            btnMacroPresets[0].Location = new Point(S(12), S(34));
+            btnMacroPresets[0].Size = new Size(pW, pH);
+            btnMacroPresets[1].Location = new Point(S(12) + pW + S(8), S(34));
+            btnMacroPresets[1].Size = new Size(pW, pH);
+            btnMacroPresets[2].Location = new Point(S(12), S(64));
+            btnMacroPresets[2].Size = new Size(pW, pH);
+            btnMacroPresets[3].Location = new Point(S(12) + pW + S(8), S(64));
+            btnMacroPresets[3].Size = new Size(pW, pH);
+        }
+
+        private void SetSpellbookViewMode(bool listMode)
+        {
+            macroSpellListMode = listMode;
+            pnlSpellbookIcons.Visible = !listMode;
+            pnlSpellbookList.Visible = listMode;
+
+            btnSpellViewIcons.ButtonStyle = listMode ? WowButtonStyle.DarkIron : WowButtonStyle.AmberGold;
+            btnSpellViewList.ButtonStyle = listMode ? WowButtonStyle.AmberGold : WowButtonStyle.DarkIron;
+            btnSpellViewIcons.Invalidate();
+            btnSpellViewList.Invalidate();
+        }
+
+        private void PopulateSpellbookControls(WowClassProfile profile)
+        {
+            pnlSpellbookIcons.SuspendLayout();
+            while (pnlSpellbookIcons.Controls.Count > 0)
+            {
+                Control c = pnlSpellbookIcons.Controls[0];
+                pnlSpellbookIcons.Controls.RemoveAt(0);
+                c.Dispose();
+            }
+
+            lstSpellbook.Items.Clear();
+
+            if (profile != null)
+            {
+                int tileX = S(4);
+                int tileW = S(244);
+                int tileH = S(58);
+                int gapY = S(6);
+
+                for (int i = 0; i < profile.Spells.Count; i++)
+                {
+                    ClassSpellEntry sp = profile.Spells[i];
+                    lstSpellbook.Items.Add(sp);
+
+                    int y = S(4) + i * (tileH + gapY);
+                    var tile = new DoubleBufferedPanel
+                    {
+                        BackColor = Color.FromArgb(204, 173, 126),
+                        Location = new Point(tileX, y),
+                        Size = new Size(tileW, tileH),
+                        Cursor = Cursors.Hand
+                    };
+
+                    ClassSpellEntry capturedSpell = sp;
+                    tile.Paint += delegate(object s, PaintEventArgs pe)
+                    {
+                        bool hov = string.Equals(hoveredSpellKey, capturedSpell.Name, StringComparison.OrdinalIgnoreCase);
+                        bool sel = string.Equals(selectedSpellKey, capturedSpell.Name, StringComparison.OrdinalIgnoreCase);
+                        Image img = GetCachedMacroIcon(capturedSpell.IconName);
+                        SpellbookRenderer.DrawSpellbookTile(pe.Graphics, new Rectangle(0, 0, tile.Width - 1, tile.Height - 1), img, capturedSpell.Name, hov, sel, dpiScale);
+                    };
+
+                    tile.MouseEnter += delegate
+                    {
+                        hoveredSpellKey = capturedSpell.Name;
+                        tile.Invalidate();
+                    };
+                    tile.MouseLeave += delegate
+                    {
+                        if (string.Equals(hoveredSpellKey, capturedSpell.Name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            hoveredSpellKey = null;
+                            tile.Invalidate();
+                        }
+                    };
+                    tile.MouseClick += delegate { OnSpellbookEntryClicked(capturedSpell); };
+
+                    pnlSpellbookIcons.Controls.Add(tile);
+                }
+            }
+
+            pnlSpellbookIcons.AutoScrollMargin = new Size(0, S(6));
+            pnlSpellbookIcons.ResumeLayout(true);
+        }
+
+        private void LstSpellbook_DrawItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= lstSpellbook.Items.Count) return;
+            var sp = lstSpellbook.Items[e.Index] as ClassSpellEntry;
+            if (sp == null) return;
+
+            bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+            Color bg = selected ? Color.FromArgb(62, 50, 34) : ((e.Index % 2 == 0) ? ColInput : Color.FromArgb(28, 25, 22));
+            using (var br = new SolidBrush(bg))
+            {
+                e.Graphics.FillRectangle(br, e.Bounds);
+            }
+
+            string tag = "[" + sp.Category + "]";
+            using (var tagFont = new Font("Segoe UI", 8.0f, FontStyle.Bold))
+            using (var nameFont = new Font("Segoe UI", 8.9f, FontStyle.Regular))
+            using (var tagBrush = new SolidBrush(WowPalette.AmberGold))
+            using (var nameBrush = new SolidBrush(ColText))
+            {
+                var tagRect = new Rectangle(e.Bounds.X + S(6), e.Bounds.Y + S(5), S(68), e.Bounds.Height - S(8));
+                var nameRect = new Rectangle(e.Bounds.X + S(74), e.Bounds.Y + S(5), e.Bounds.Width - S(80), e.Bounds.Height - S(8));
+                e.Graphics.DrawString(tag, tagFont, tagBrush, tagRect);
+                e.Graphics.DrawString(sp.Name, nameFont, nameBrush, nameRect);
+            }
+
+            if (selected) e.DrawFocusRectangle();
+        }
+
+        private void LstSpellbook_MouseClick(object sender, MouseEventArgs e)
+        {
+            int idx = lstSpellbook.IndexFromPoint(e.Location);
+            if (idx < 0 || idx >= lstSpellbook.Items.Count) return;
+            var sp = lstSpellbook.Items[idx] as ClassSpellEntry;
+            if (sp != null) OnSpellbookEntryClicked(sp);
+        }
+
+        private void OnSpellbookEntryClicked(ClassSpellEntry spell)
+        {
+            if (spell == null) return;
+            selectedSpellKey = spell.Name;
+            foreach (Control c in pnlSpellbookIcons.Controls) c.Invalidate();
+
+            int slotMode = cmbSpellInsertTarget.SelectedIndex;
+            bool forceSeq = (slotMode == 3) || (slotMode == 0 && rbMacroSequence.Checked);
+
+            if (forceSeq)
+            {
+                if (!rbMacroSequence.Checked)
+                {
+                    suppressMacroUpdate = true;
+                    rbMacroSequence.Checked = true;
+                    suppressMacroUpdate = false;
+                }
+                AddSequenceStep(spell.Name, string.Empty);
+                lblMacroCopyStatus.ForeColor = ColGood;
+                lblMacroCopyStatus.Text = "В серию добавлено: " + spell.Name;
+                return;
+            }
+
+            suppressMacroUpdate = true;
+            try
+            {
+                if (rbMacroSequence.Checked) rbMacroCombo.Checked = true;
+
+                if (slotMode == 1)
+                {
+                    txtMacroMod1Spell.Text = spell.Name;
+                    lblMacroCopyStatus.Text = "В Мод 1 подставлено: " + spell.Name;
+                }
+                else if (slotMode == 2)
+                {
+                    if (cmbMacroMod2Key.SelectedIndex == 0) cmbMacroMod2Key.SelectedIndex = 1;
+                    txtMacroMod2Spell.Text = spell.Name;
+                    lblMacroCopyStatus.Text = "В Мод 2 подставлено: " + spell.Name;
+                }
+                else
+                {
+                    txtMacroBaseSpell.Text = spell.Name;
+                    cmbMacroTarget.SelectedIndex = (spell.RecommendedTarget == MacroTargetType.EnemyHarm)
+                        ? 1
+                        : (spell.RecommendedTarget == MacroTargetType.AnyExists ? 2 : 0);
+                    lblMacroCopyStatus.Text = "В основу подставлено: " + spell.Name;
+                }
+                lblMacroCopyStatus.ForeColor = ColGold;
+            }
+            finally
+            {
+                suppressMacroUpdate = false;
+            }
+
+            RebuildMacroOutput();
+        }
+
+        private void AddSequenceStep(string spell, string rank)
+        {
+            string s = (spell ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(s)) return;
+            currentSeqSteps.Add(new SequenceStep(s, (rank ?? string.Empty).Trim()));
+            RefreshSequenceListBox();
+            RebuildMacroOutput();
+        }
+
+        private void MoveSequenceStep(int delta)
+        {
+            int idx = lstSeqSteps.SelectedIndex;
+            if (idx < 0) return;
+            int next = idx + delta;
+            if (next < 0 || next >= currentSeqSteps.Count) return;
+
+            SequenceStep item = currentSeqSteps[idx];
+            currentSeqSteps.RemoveAt(idx);
+            currentSeqSteps.Insert(next, item);
+            RefreshSequenceListBox();
+            lstSeqSteps.SelectedIndex = next;
+            RebuildMacroOutput();
+        }
+
+        private void RemoveSelectedSequenceStep()
+        {
+            int idx = lstSeqSteps.SelectedIndex;
+            if (idx < 0 || idx >= currentSeqSteps.Count) return;
+            currentSeqSteps.RemoveAt(idx);
+            RefreshSequenceListBox();
+            if (currentSeqSteps.Count > 0)
+            {
+                lstSeqSteps.SelectedIndex = Math.Min(idx, currentSeqSteps.Count - 1);
+            }
+            RebuildMacroOutput();
+        }
+
+        private void RefreshSequenceListBox()
+        {
+            lstSeqSteps.BeginUpdate();
+            lstSeqSteps.Items.Clear();
+            MacroRankLocale loc = (cmbMacroLocale != null && cmbMacroLocale.SelectedIndex == 1)
+                ? MacroRankLocale.EnglishRank
+                : MacroRankLocale.RussianUroven;
+            for (int i = 0; i < currentSeqSteps.Count; i++)
+            {
+                string stepText = MacroBuilder.FormatSpellWithRank(currentSeqSteps[i].Spell, currentSeqSteps[i].Rank, loc);
+                lstSeqSteps.Items.Add(string.Format("{0}. {1}", i + 1, stepText));
+            }
+            lstSeqSteps.EndUpdate();
         }
 
         private void RefreshClassPresetButtons()
         {
-            string cls = cmbMacroClass.Text;
-            currentClassPresets = MacroBuilder.GetPresetsForClass(cls);
-            for (int i = 0; i < 3; i++)
+            if (selectedClassProfile != null)
+            {
+                currentClassPresets = MacroBuilder.GetPresetsForClass(selectedClassProfile.Name);
+            }
+            else
+            {
+                currentClassPresets = new List<ClassMacroPreset>
+                {
+                    new ClassMacroPreset
+                    {
+                        Title = "Хил по маусоверу",
+                        MacroName = "ХилMO",
+                        Spec = new MacroSpec
+                        {
+                            Mode = MacroMode.MouseoverOnly,
+                            TargetType = MacroTargetType.FriendlyHelp,
+                            BaseSpell = "Быстрое исцеление",
+                            IncludeShowTooltip = true,
+                            FallbackSelfPlayer = true
+                        }
+                    },
+                    new ClassMacroPreset
+                    {
+                        Title = "Мод Shift (ранг)",
+                        MacroName = "Ранг",
+                        Spec = new MacroSpec
+                        {
+                            Mode = MacroMode.MouseoverAndModifier,
+                            TargetType = MacroTargetType.FriendlyHelp,
+                            BaseSpell = "Волна исцеления",
+                            Mod1Key = "Shift",
+                            Mod1Rank = "1",
+                            IncludeShowTooltip = true,
+                            FallbackSelfPlayer = true
+                        }
+                    },
+                    new ClassMacroPreset
+                    {
+                        Title = "Сбитие каста MO",
+                        MacroName = "Кик",
+                        Spec = new MacroSpec
+                        {
+                            Mode = MacroMode.MouseoverOnly,
+                            TargetType = MacroTargetType.EnemyHarm,
+                            BaseSpell = "Удар щитом",
+                            IncludeShowTooltip = true,
+                            IncludeStopCasting = true
+                        }
+                    },
+                    new ClassMacroPreset
+                    {
+                        Title = "Кастсеквенс (серия)",
+                        MacroName = "Серия",
+                        Spec = new MacroSpec
+                        {
+                            Mode = MacroMode.CastSequence,
+                            TargetType = MacroTargetType.FriendlyHelp,
+                            SequenceSteps = new List<SequenceStep>
+                            {
+                                new SequenceStep("Обновление", ""),
+                                new SequenceStep("Слово силы: Щит", "")
+                            },
+                            ResetOnTarget = true,
+                            ResetOnCombat = true,
+                            ResetSeconds = 8,
+                            SequenceUseMouseover = true,
+                            IncludeShowTooltip = true
+                        }
+                    }
+                };
+            }
+
+            for (int i = 0; i < 4; i++)
             {
                 if (i < currentClassPresets.Count)
                 {
@@ -3235,18 +4315,34 @@ namespace WowAddonCleanerSuite
                 rbMacroMouseover.Checked = (s.Mode == MacroMode.MouseoverOnly);
                 rbMacroModifier.Checked = (s.Mode == MacroMode.ModifierOnly);
                 rbMacroCombo.Checked = (s.Mode == MacroMode.MouseoverAndModifier);
+                rbMacroSequence.Checked = (s.Mode == MacroMode.CastSequence);
 
                 cmbMacroTarget.SelectedIndex = (s.TargetType == MacroTargetType.EnemyHarm) ? 1 : (s.TargetType == MacroTargetType.AnyExists ? 2 : 0);
-                txtMacroBaseSpell.Text = s.BaseSpell;
-                txtMacroBaseRank.Text = s.BaseRank;
+                txtMacroBaseSpell.Text = s.BaseSpell ?? string.Empty;
+                txtMacroBaseRank.Text = s.BaseRank ?? string.Empty;
 
                 SelectComboItem(cmbMacroMod1Key, string.IsNullOrEmpty(s.Mod1Key) ? "Shift" : s.Mod1Key);
-                txtMacroMod1Spell.Text = s.Mod1Spell;
-                txtMacroMod1Rank.Text = s.Mod1Rank;
+                txtMacroMod1Spell.Text = s.Mod1Spell ?? string.Empty;
+                txtMacroMod1Rank.Text = s.Mod1Rank ?? string.Empty;
 
                 SelectComboItem(cmbMacroMod2Key, string.IsNullOrEmpty(s.Mod2Key) ? "Нет" : s.Mod2Key);
-                txtMacroMod2Spell.Text = s.Mod2Spell;
-                txtMacroMod2Rank.Text = s.Mod2Rank;
+                txtMacroMod2Spell.Text = s.Mod2Spell ?? string.Empty;
+                txtMacroMod2Rank.Text = s.Mod2Rank ?? string.Empty;
+
+                currentSeqSteps.Clear();
+                if (s.SequenceSteps != null)
+                {
+                    for (int i = 0; i < s.SequenceSteps.Count; i++)
+                    {
+                        currentSeqSteps.Add(new SequenceStep(s.SequenceSteps[i].Spell, s.SequenceSteps[i].Rank));
+                    }
+                }
+                chkSeqResetTarget.Checked = s.ResetOnTarget;
+                chkSeqResetCombat.Checked = s.ResetOnCombat;
+                nudSeqResetSec.Value = Math.Max(0, Math.Min(120, s.ResetSeconds));
+                SelectComboItem(cmbSeqResetMod, string.IsNullOrEmpty(s.ResetModKey) ? "Нет" : s.ResetModKey);
+                chkSeqMouseover.Checked = s.SequenceUseMouseover;
+                RefreshSequenceListBox();
 
                 chkMacroTooltip.Checked = s.IncludeShowTooltip;
                 chkMacroSelf.Checked = s.FallbackSelfPlayer;
@@ -3278,11 +4374,17 @@ namespace WowAddonCleanerSuite
 
         private void RebuildMacroOutput()
         {
-            MacroMode mode = rbMacroMouseover.Checked
-                ? MacroMode.MouseoverOnly
-                : (rbMacroModifier.Checked ? MacroMode.ModifierOnly : MacroMode.MouseoverAndModifier);
+            MacroMode mode = rbMacroSequence.Checked
+                ? MacroMode.CastSequence
+                : (rbMacroMouseover.Checked
+                    ? MacroMode.MouseoverOnly
+                    : (rbMacroModifier.Checked ? MacroMode.ModifierOnly : MacroMode.MouseoverAndModifier));
 
-            bool modsEnabled = (mode != MacroMode.MouseoverOnly);
+            bool isSeq = (mode == MacroMode.CastSequence);
+            pnlMacroSequenceInputs.Visible = isSeq;
+            pnlMacroStandardInputs.Visible = !isSeq;
+
+            bool modsEnabled = (!isSeq && mode != MacroMode.MouseoverOnly);
             cmbMacroMod1Key.Enabled = modsEnabled;
             txtMacroMod1Spell.Enabled = modsEnabled;
             txtMacroMod1Rank.Enabled = modsEnabled;
@@ -3294,10 +4396,13 @@ namespace WowAddonCleanerSuite
                 ? MacroTargetType.EnemyHarm
                 : (cmbMacroTarget.SelectedIndex == 2 ? MacroTargetType.AnyExists : MacroTargetType.FriendlyHelp);
 
-            chkMacroSelf.Enabled = (mode != MacroMode.ModifierOnly && tt == MacroTargetType.FriendlyHelp);
+            chkMacroSelf.Enabled = isSeq
+                ? (chkSeqMouseover.Checked && tt == MacroTargetType.FriendlyHelp)
+                : (mode != MacroMode.ModifierOnly && tt == MacroTargetType.FriendlyHelp);
             chkMacroStartAttack.Enabled = (tt == MacroTargetType.EnemyHarm);
 
             string m2 = (cmbMacroMod2Key.SelectedIndex > 0) ? cmbMacroMod2Key.Text : string.Empty;
+            string resetMod = (cmbSeqResetMod.SelectedIndex > 0) ? cmbSeqResetMod.Text : string.Empty;
 
             var spec = new MacroSpec
             {
@@ -3312,6 +4417,12 @@ namespace WowAddonCleanerSuite
                 Mod2Key = m2,
                 Mod2Spell = txtMacroMod2Spell.Text,
                 Mod2Rank = txtMacroMod2Rank.Text,
+                SequenceSteps = new List<SequenceStep>(currentSeqSteps),
+                ResetOnTarget = chkSeqResetTarget.Checked,
+                ResetOnCombat = chkSeqResetCombat.Checked,
+                ResetSeconds = (int)nudSeqResetSec.Value,
+                ResetModKey = resetMod,
+                SequenceUseMouseover = chkSeqMouseover.Checked,
                 IncludeShowTooltip = chkMacroTooltip.Checked,
                 FallbackSelfPlayer = chkMacroSelf.Checked,
                 IncludeStopCasting = chkMacroStopCast.Checked,
@@ -3324,7 +4435,7 @@ namespace WowAddonCleanerSuite
             txtMacroExplain.Text = res.ExplanationText;
             lblMacroLength.ForeColor = res.ExceedsWowLimit ? ColErr : (res.CharCount > 0 ? ColGood : ColMuted);
             lblMacroLength.Text = res.CharCount > 0
-                ? string.Format("Длина: {0} / 255 символов — {1}", res.CharCount, res.ExceedsWowLimit ? "ПРЕВЫШЕН ЛИМИТ WoW!" : "укладывается в лимит WoW")
+                ? string.Format("Длина: {0} / 255 символов — {1}", res.CharCount, res.ExceedsWowLimit ? "ПРЕВЫШЕН ЛИМИТ WoW!" : "ОК")
                 : res.StatusHint;
         }
 
@@ -5378,13 +6489,9 @@ namespace WowAddonCleanerSuite
             if (chkClickTopMost != null) chkClickTopMost.Checked = userSettings.ClickerTopMost;
             if (chkClickTray != null) chkClickTray.Checked = userSettings.ClickerMinimizeToTray;
 
-            if (cmbMacroLocale != null && userSettings.MacroRankLocaleIndex < cmbMacroLocale.Items.Count)
+            if (cmbMacroLocale != null && userSettings.MacroRankLocaleIndex >= 0 && userSettings.MacroRankLocaleIndex < cmbMacroLocale.Items.Count)
             {
                 cmbMacroLocale.SelectedIndex = userSettings.MacroRankLocaleIndex;
-            }
-            if (cmbMacroClass != null && userSettings.MacroClassIndex < cmbMacroClass.Items.Count)
-            {
-                cmbMacroClass.SelectedIndex = userSettings.MacroClassIndex;
             }
             UpdateClickerToggleButtonVisual();
         }
@@ -5406,7 +6513,6 @@ namespace WowAddonCleanerSuite
                 if (chkClickTray != null) userSettings.ClickerMinimizeToTray = chkClickTray.Checked;
 
                 if (cmbMacroLocale != null) userSettings.MacroRankLocaleIndex = cmbMacroLocale.SelectedIndex;
-                if (cmbMacroClass != null) userSettings.MacroClassIndex = cmbMacroClass.SelectedIndex;
 
                 SettingsStore.Save(userSettings, null);
             }
@@ -5574,6 +6680,7 @@ namespace WowAddonCleanerSuite
             SaveCurrentSettings();
             StopClicker();
             DisposePreviewFont();
+            WowIconCache.ClearAndDispose();
             if (clickStatusTimer != null) clickStatusTimer.Stop();
             if (clickCaptureTimer != null) clickCaptureTimer.Stop();
             if (clickHotkeyTimer != null) clickHotkeyTimer.Stop();
