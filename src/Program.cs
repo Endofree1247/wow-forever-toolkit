@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -9,14 +10,24 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("WoW Forever Toolkit")]
-[assembly: AssemblyDescription("Очистка дублей/конфликтов аддонов и установка HD-иконок для WoW Forever")]
-[assembly: AssemblyProduct("WoW Forever Toolkit")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyTitle("Близкие Тралла")]
+[assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, фикс кириллицы, HD-иконки и фоновый Enter-кликер")]
+[assembly: AssemblyProduct("Близкие Тралла")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace WowAddonCleanerSuite
 {
+    public enum AppView
+    {
+        Home,
+        Addons,
+        Fonts,
+        Macros,
+        Icons,
+        Clicker
+    }
+
     internal static class Program
     {
         [STAThread]
@@ -29,7 +40,7 @@ namespace WowAddonCleanerSuite
 
             string initialPath = null;
             string initialAddOns = null;
-            int initialTab = 0;
+            AppView initialView = AppView.Home;
             string justUpdatedTag = null;
             bool runSelfTest = false;
             string selfTestOut = null;
@@ -48,10 +59,21 @@ namespace WowAddonCleanerSuite
                     {
                         initialAddOns = arg.Substring("--addons=".Length).Trim('"');
                     }
+                    else if (arg.StartsWith("--view=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string v = arg.Substring("--view=".Length).Trim('"').ToLowerInvariant();
+                        if (v == "addons") initialView = AppView.Addons;
+                        else if (v == "fonts") initialView = AppView.Fonts;
+                        else if (v == "macros") initialView = AppView.Macros;
+                        else if (v == "icons") initialView = AppView.Icons;
+                        else if (v == "clicker") initialView = AppView.Clicker;
+                        else initialView = AppView.Home;
+                    }
                     else if (arg.StartsWith("--tab=", StringComparison.OrdinalIgnoreCase))
                     {
-                        string t = arg.Substring("--tab=".Length).Trim('"');
-                        if (string.Equals(t, "icons", StringComparison.OrdinalIgnoreCase)) initialTab = 1;
+                        string t = arg.Substring("--tab=".Length).Trim('"').ToLowerInvariant();
+                        if (t == "icons") initialView = AppView.Icons;
+                        else if (t == "addons") initialView = AppView.Addons;
                     }
                     else if (arg.StartsWith("--just-updated=", StringComparison.OrdinalIgnoreCase))
                     {
@@ -85,7 +107,7 @@ namespace WowAddonCleanerSuite
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm(initialPath, initialAddOns, initialTab, justUpdatedTag));
+            Application.Run(new MainForm(initialPath, initialAddOns, initialView, justUpdatedTag));
             return 0;
         }
     }
@@ -100,10 +122,11 @@ namespace WowAddonCleanerSuite
 
             try
             {
-                // --- AutoUpdater version parsing + GitHub check ---
+                // 1. AutoUpdater version parsing + live GitHub release check
                 Version v1 = AppUpdater.ParseTagVersion("v1.0.0");
-                Version v2 = AppUpdater.ParseTagVersion("v1.2.3-beta");
-                bool verOk = (v1 == new Version(1, 0, 0) && v2 == new Version(1, 2, 3) && v2 > v1);
+                Version v2 = AppUpdater.ParseTagVersion("v1.1.0");
+                Version v3 = AppUpdater.ParseTagVersion("v1.2.3-beta");
+                bool verOk = (v1 == new Version(1, 0, 0) && v2 == new Version(1, 1, 0) && v2 > v1 && v3 > v2);
                 log.Add((verOk ? "PASS" : "FAIL") + ": AutoUpdater.ParseTagVersion()");
                 if (!verOk) allPass = false;
 
@@ -111,7 +134,83 @@ namespace WowAddonCleanerSuite
                 log.Add(string.Format("INFO: AppUpdater.CheckLatestReleaseAsync() -> ok={0}, tag={1}, asset={2}, err={3}",
                     upd.CheckSucceeded, upd.TagName, upd.DownloadUrl ?? "<none>", upd.ErrorMessage ?? ""));
 
-                // --- IconsEngine detection + release resolution + extract/config/uninstall ---
+                // 2. ClickerEngine unit checks
+                bool wowWinOk = Win32.IsWowWindow("World of Warcraft", "GxWindowClass", "Wow.exe") &&
+                                !Win32.IsWowWindow("Блокнот", "Notepad", "notepad.exe");
+                bool lparamOk = Win32.MakeLParam(0x1Cu, false) == new IntPtr(0x001C0001) &&
+                                Win32.MakeLParam(0x1Cu, true) == new IntPtr(unchecked((int)0xC01C0001));
+                List<WindowInfo> listed = Win32.ListWindows((uint)Process.GetCurrentProcess().Id);
+                bool clickerOk = wowWinOk && lparamOk && listed != null;
+                log.Add((clickerOk ? "PASS" : "FAIL") + string.Format(
+                    ": ClickerEngine (wowWin={0}, lparam={1}, windows={2})",
+                    wowWinOk, lparamOk, listed != null ? listed.Count : -1));
+                if (!clickerOk) allPass = false;
+
+                // 2b. MacroBuilder unit checks (Mouseover, Modifier+Rank, Mouseover+Modifier)
+                MacroBuildResult m1 = MacroBuilder.Build(new MacroSpec
+                {
+                    Mode = MacroMode.MouseoverOnly,
+                    TargetType = MacroTargetType.FriendlyHelp,
+                    BaseSpell = "Очищение",
+                    IncludeShowTooltip = true,
+                    IncludeStopCasting = true,
+                    FallbackSelfPlayer = true
+                });
+                bool m1Ok = m1.MacroText.IndexOf("#showtooltip", StringComparison.Ordinal) >= 0 &&
+                            m1.MacroText.IndexOf("/stopcasting", StringComparison.Ordinal) >= 0 &&
+                            m1.MacroText.IndexOf("[@mouseover,help,nodead][help,nodead][@player] Очищение", StringComparison.Ordinal) >= 0;
+
+                MacroBuildResult m2 = MacroBuilder.Build(new MacroSpec
+                {
+                    Mode = MacroMode.ModifierOnly,
+                    RankLocale = MacroRankLocale.RussianUroven,
+                    BaseSpell = "Свет небес",
+                    BaseRank = "4",
+                    Mod1Key = "shift",
+                    Mod1Spell = "",
+                    Mod1Rank = "1",
+                    IncludeShowTooltip = true
+                });
+                bool m2Ok = m2.MacroText.IndexOf("[mod:shift] Свет небес(Уровень 1); Свет небес(Уровень 4)", StringComparison.Ordinal) >= 0;
+
+                MacroBuildResult m3 = MacroBuilder.Build(new MacroSpec
+                {
+                    Mode = MacroMode.MouseoverAndModifier,
+                    TargetType = MacroTargetType.FriendlyHelp,
+                    RankLocale = MacroRankLocale.RussianUroven,
+                    BaseSpell = "Вспышка света",
+                    Mod1Key = "shift",
+                    Mod1Spell = "Свет небес",
+                    Mod2Key = "alt",
+                    Mod2Spell = "Очищение",
+                    IncludeShowTooltip = true,
+                    FallbackSelfPlayer = true
+                });
+                MacroBuildResult m4 = MacroBuilder.Build(new MacroSpec
+                {
+                    Mode = MacroMode.MouseoverAndModifier,
+                    TargetType = MacroTargetType.FriendlyHelp,
+                    RankLocale = MacroRankLocale.RussianUroven,
+                    BaseSpell = "Свет небес",
+                    Mod1Key = "shift",
+                    Mod1Spell = "",
+                    Mod1Rank = "1",
+                    IncludeShowTooltip = true,
+                    FallbackSelfPlayer = true
+                });
+                bool m3Ok = m3.CharCount <= 255 && !m3.ExceedsWowLimit &&
+                            m3.MacroText.IndexOf("[mod:shift,@mouseover,help,nodead][mod:shift,help,nodead][mod:shift,@player] Свет небес", StringComparison.Ordinal) >= 0 &&
+                            m3.MacroText.IndexOf("[mod:alt,@mouseover,help,nodead][mod:alt,help,nodead][mod:alt,@player] Очищение", StringComparison.Ordinal) >= 0 &&
+                            m4.CharCount <= 255 && !m4.ExceedsWowLimit &&
+                            m4.MacroText.IndexOf("[mod:shift,@mouseover,help,nodead][mod:shift,help,nodead][mod:shift,@player] Свет небес(Уровень 1)", StringComparison.Ordinal) >= 0;
+
+                bool macroOk = m1Ok && m2Ok && m3Ok;
+                log.Add((macroOk ? "PASS" : "FAIL") + string.Format(
+                    ": MacroBuilder (mouseover={0}, modRank={1}, combo={2}, comboLen={3}, rankComboLen={4})",
+                    m1Ok, m2Ok, m3Ok, m3.CharCount, m4.CharCount));
+                if (!macroOk) allPass = false;
+
+                // 3. IconsEngine detection + release resolution + synthetic zip extract/config/uninstall
                 string detectedWow = IconsCore.DetectWowForeverDir();
                 log.Add(string.Format("PASS: IconsCore.DetectWowForeverDir() -> {0}", detectedWow ?? "<not found>"));
 
@@ -122,7 +221,6 @@ namespace WowAddonCleanerSuite
                 log.Add((relOk ? "PASS" : "FAIL") + string.Format(": IconsCore.ResolveReleaseAssetsAsync() -> tag={0}, fromApi={1}", rel.TagName, rel.FromApi));
                 if (!relOk) allPass = false;
 
-                // --- Synthetic Icons + Addons test directory ---
                 string aoDir = Path.Combine(tempRoot, "Interface\\AddOns");
                 string keepDir = Path.Combine(aoDir, "KeepMe");
                 string wtfDir = Path.Combine(tempRoot, "WTF");
@@ -173,7 +271,60 @@ namespace WowAddonCleanerSuite
                 log.Add((unOk ? "PASS" : "FAIL") + ": IconsCore.UninstallIcons()");
                 if (!unOk) allPass = false;
 
-                // --- AddonAnalyzer + BackupManager synthetic tests ---
+                // 4. FontFixEngine synthetic TrueType cmap + patch + selective rollback tests
+                byte[] ttfLatinOnly = BuildSyntheticTtfCmap(new int[] { 0x0041, 0x0061, 0xFFFF }, new int[] { 0x005A, 0x007A, 0xFFFF });
+                byte[] ttfLatinAndCyr = BuildSyntheticTtfCmap(new int[] { 0x0041, 0x0061, 0x0410, 0xFFFF }, new int[] { 0x005A, 0x007A, 0x044F, 0xFFFF });
+                byte[] ttfIconsOnly = BuildSyntheticTtfCmap(new int[] { 0xE000, 0xFFFF }, new int[] { 0xE050, 0xFFFF });
+
+                bool cmapOk = FontFixEngine.InspectFontBytes(ttfLatinOnly, "CustomFont.ttf") == TtfGlyphStatus.MissingCyrillic &&
+                              FontFixEngine.InspectFontBytes(ttfLatinAndCyr, "NormalFont.ttf") == TtfGlyphStatus.SupportsCyrillic &&
+                              FontFixEngine.InspectFontBytes(ttfIconsOnly, "Glyphs.ttf") == TtfGlyphStatus.IconOrSymbol;
+
+                string fontAddonDir = Path.Combine(aoDir, "FontTestMod");
+                Directory.CreateDirectory(fontAddonDir);
+                string ttfPath = Path.Combine(fontAddonDir, "LatinOnly.ttf");
+                File.WriteAllBytes(ttfPath, ttfLatinOnly);
+                string fontLuaPath = Path.Combine(fontAddonDir, "FontTestMod.lua");
+                string origLua =
+                    "local f1 = \"Fonts\\\\FRIZQT__.TTF\"\r\n" +
+                    "local f2 = \"Fonts\\\\MORPHEUS.TTF\"\r\n" +
+                    "local f3 = \"Fonts\\\\FRIZQT___CYR.TTF\"\r\n" +
+                    "local f4 = \"Interface\\\\AddOns\\\\FontTestMod\\\\LatinOnly.ttf\"\r\n";
+                File.WriteAllText(fontLuaPath, origLua, new UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(fontAddonDir, "FontTestMod.toc"), "## Interface: 16001\r\n## Title: FontTestMod\r\nFontTestMod.lua\r\n", new UTF8Encoding(false));
+
+                List<AddonFontReport> fontReports = FontFixEngine.ScanForFontIssues(aoDir, null);
+                AddonFontReport fRep = fontReports.FirstOrDefault(r => r.AddonFolder == "FontTestMod");
+                bool scanFontOk = fRep != null && fRep.MissingCyrillicFonts.Count == 1 && fRep.TotalBuiltinHits == 2 && fRep.TotalCustomHits == 1;
+
+                var fOpts = new FontFixOptions
+                {
+                    TargetMode = FontTargetMode.WowCyrillicDefault,
+                    PatchLuaXml = true,
+                    ReplaceTtfBinaries = true
+                };
+                FontFixResult fixRes = FontFixEngine.ApplyFixes(aoDir, new List<AddonFontReport> { fRep }, fOpts, null);
+                string patchedLua = File.ReadAllText(fontLuaPath, new UTF8Encoding(false));
+                bool patchFontOk = fixRes != null && fixRes.FixedAddonsCount == 1 &&
+                                   patchedLua.IndexOf("Fonts\\\\FRIZQT___CYR.TTF", StringComparison.Ordinal) >= 0 &&
+                                   patchedLua.IndexOf("Fonts\\\\MORPHEUS_CYR.TTF", StringComparison.Ordinal) >= 0 &&
+                                   patchedLua.IndexOf("Fonts\\\\FRIZQT__.TTF", StringComparison.Ordinal) < 0 &&
+                                   patchedLua.IndexOf("LatinOnly.ttf", StringComparison.Ordinal) < 0 &&
+                                   patchedLua.IndexOf("FRIZQT___CYR_CYR", StringComparison.Ordinal) < 0;
+
+                List<FontBackupBatch> fontBackups = FontFixEngine.ListBackups(aoDir);
+                int fRestored = fontBackups.Count == 1 ? FontFixEngine.RestoreBackup(aoDir, fontBackups[0], fontBackups[0].AddonFolders) : 0;
+                string restoredLua = File.ReadAllText(fontLuaPath, new UTF8Encoding(false));
+                byte[] restoredTtf = File.ReadAllBytes(ttfPath);
+                bool restoreFontOk = fRestored > 0 && restoredLua == origLua && restoredTtf.SequenceEqual(ttfLatinOnly);
+
+                bool fontAllOk = cmapOk && scanFontOk && patchFontOk && restoreFontOk;
+                log.Add((fontAllOk ? "PASS" : "FAIL") + string.Format(
+                    ": FontFixEngine (cmap={0}, scan={1}, patch={2}, restore={3})",
+                    cmapOk, scanFontOk, patchFontOk, restoreFontOk));
+                if (!fontAllOk) allPass = false;
+
+                // 5. AddonAnalyzer + progress callback + BackupManager synthetic tests
                 CreateSyntheticAddon(aoDir, "FooAddon", "Foo Title", "Copy 1", null, null);
                 CreateSyntheticAddon(aoDir, "FooAddon-main", "Foo Title", "Copy 2", null, null);
                 CreateSyntheticAddon(aoDir, "WaylaidCrateHelper", "Waylaid Crate Helper", "waylaid crate cost", null, "SLASH_W1 = \"/waylaid\"");
@@ -184,7 +335,8 @@ namespace WowAddonCleanerSuite
                 CreateSyntheticAddon(aoDir, "VoicePack_ruRU", "Voice RU", "ru audio", null, null);
                 CreateSyntheticAddon(aoDir, "OldStub", "Old Stub", "This folder never loads.", null, null);
 
-                List<AddonInfo> scanned = AnalyzerEngine.ScanAddOns(aoDir);
+                int progressHits = 0;
+                List<AddonInfo> scanned = AnalyzerEngine.ScanAddOns(aoDir, delegate(int cur, int tot, string name) { progressHits++; });
                 List<ConflictGroup> groups = AnalyzerEngine.AnalyzeConflicts(scanned);
 
                 bool hasExact = groups.Any(g => g.Severity == ConflictSeverity.ExactDuplicate && g.Members.Any(m => m.FolderName == "FooAddon") && g.Members.Any(m => m.FolderName == "FooAddon-main"));
@@ -202,10 +354,10 @@ namespace WowAddonCleanerSuite
                 int restored = batches.Count == 1 ? BackupManager.RestoreBatch(aoDir, batches[0], batches[0].AddonFolders) : 0;
                 bool backupOk = (moved == 2 && restored == 2 && Directory.Exists(Path.Combine(aoDir, "BigMod_Data")));
 
-                bool analyzerOk = hasExact && hasSlash && childOk && hasLocale && hasStub && backupOk;
+                bool analyzerOk = progressHits == scanned.Count && hasExact && hasSlash && childOk && hasLocale && hasStub && backupOk;
                 log.Add((analyzerOk ? "PASS" : "FAIL") + string.Format(
-                    ": AnalyzerEngine & BackupManager (exact={0}, slash={1}, child={2}, locale={3}, stub={4}, backup={5})",
-                    hasExact, hasSlash, childOk, hasLocale, hasStub, backupOk));
+                    ": AnalyzerEngine & BackupManager (progress={0}, exact={1}, slash={2}, child={3}, locale={4}, stub={5}, backup={6})",
+                    progressHits, hasExact, hasSlash, childOk, hasLocale, hasStub, backupOk));
                 if (!analyzerOk) allPass = false;
             }
             catch (Exception ex)
@@ -232,6 +384,69 @@ namespace WowAddonCleanerSuite
                 Console.Write(report);
             }
             return allPass;
+        }
+
+        private static byte[] BuildSyntheticTtfCmap(int[] startCodes, int[] endCodes)
+        {
+            int segCount = startCodes.Length;
+            int subtableLen = 14 + 2 + segCount * 8;
+            int cmapLen = 4 + 8 + subtableLen;
+            int totalLen = 12 + 16 + cmapLen;
+            byte[] buf = new byte[totalLen];
+
+            // SFNT header
+            WriteU16(buf, 0, 0x0001);
+            WriteU16(buf, 2, 0x0000);
+            WriteU16(buf, 4, 1);
+
+            // 'cmap' directory record at 12
+            buf[12] = (byte)'c'; buf[13] = (byte)'m'; buf[14] = (byte)'a'; buf[15] = (byte)'p';
+            WriteU32(buf, 20, 28u);
+            WriteU32(buf, 24, (uint)cmapLen);
+
+            // cmap header at 28
+            WriteU16(buf, 28, 0);
+            WriteU16(buf, 30, 1);
+            WriteU16(buf, 32, 3); // Platform Unicode/Windows
+            WriteU16(buf, 34, 1); // Encoding Unicode BMP
+            WriteU32(buf, 36, 12u);
+
+            // Format 4 subtable at 40
+            int t = 40;
+            WriteU16(buf, t, 4);
+            WriteU16(buf, t + 2, (ushort)subtableLen);
+            WriteU16(buf, t + 4, 0);
+            WriteU16(buf, t + 6, (ushort)(segCount * 2));
+
+            int endOff = t + 14;
+            int startOff = endOff + segCount * 2 + 2;
+            int deltaOff = startOff + segCount * 2;
+            int rangeOff = deltaOff + segCount * 2;
+
+            for (int i = 0; i < segCount; i++)
+            {
+                WriteU16(buf, endOff + i * 2, (ushort)endCodes[i]);
+                WriteU16(buf, startOff + i * 2, (ushort)startCodes[i]);
+                short delta = (startCodes[i] == 0xFFFF) ? (short)1 : unchecked((short)(1 - startCodes[i]));
+                WriteU16(buf, deltaOff + i * 2, unchecked((ushort)delta));
+                WriteU16(buf, rangeOff + i * 2, 0);
+            }
+
+            return buf;
+        }
+
+        private static void WriteU16(byte[] b, int off, ushort v)
+        {
+            b[off] = (byte)(v >> 8);
+            b[off + 1] = (byte)(v & 0xFF);
+        }
+
+        private static void WriteU32(byte[] b, int off, uint v)
+        {
+            b[off] = (byte)((v >> 24) & 0xFF);
+            b[off + 1] = (byte)((v >> 16) & 0xFF);
+            b[off + 2] = (byte)((v >> 8) & 0xFF);
+            b[off + 3] = (byte)(v & 0xFF);
         }
 
         public static bool RunScanReport(string spec)

@@ -109,6 +109,17 @@ namespace WowAddonCleanerSuite
             "libs", "lib", "external", "externallibs", "locales", "locale"
         };
 
+        private static readonly Regex RxSlashCmd = new Regex(@"SLASH_[A-Za-z0-9_]+\d*\s*=\s*[""'](/[^""'\s\r\n]+)[""']", RegexOptions.Compiled);
+        private static readonly Regex RxGlowHook = new Regex(@"ActionButton_ShowOverlayGlow|ActionButton_HideOverlayGlow|LibButtonGlow|AutoCastShine", RegexOptions.Compiled);
+        private static readonly Regex RxUnitHook = new Regex(@"(PlayerFrame|TargetFrame|CompactRaidFrame\w*)\s*(:HookScript|:SetPoint|:SetScale|:Hide)", RegexOptions.Compiled);
+        private static readonly Regex RxPlateHook = new Regex(@"NAME_PLATE_UNIT_ADDED|C_NamePlate\.GetNamePlate", RegexOptions.Compiled);
+        private static readonly Regex RxObjHook = new Regex(@"(ObjectiveTrackerFrame|QuestWatchFrame|WatchFrame)\s*(:HookScript|:SetPoint|:Hide)", RegexOptions.Compiled);
+        private static readonly Regex RxBagHook = new Regex(@"hooksecurefunc\s*\(\s*[""']?(ToggleAllBags|OpenAllBags|ToggleBackpack|CloseAllBags)|ContainerFrame\d+[^\r\n]{0,80}HookScript", RegexOptions.Compiled);
+        private static readonly Regex RxChatHook = new Regex(@"ChatFrame1\b|ChatFrame_AddMessageEventFilter", RegexOptions.Compiled);
+        private static readonly Regex RxCharHook = new Regex(@"CharacterFrame\b|PaperDollFrame\b", RegexOptions.Compiled);
+        private static readonly Regex RxTipHook = new Regex(@"GameTooltip\b|TooltipDataProcessor|OnTooltipSetItem", RegexOptions.Compiled);
+        private static readonly Regex RxMapHook = new Regex(@"MinimapCluster|Minimap:", RegexOptions.Compiled);
+
         private static readonly string[] LocaleSuffixes = new string[]
         {
             "ruRU", "enUS", "enGB", "deDE", "frFR", "esES", "esMX", "koKR", "zhCN", "zhTW", "ptBR", "itIT"
@@ -481,6 +492,11 @@ namespace WowAddonCleanerSuite
 
         public static List<AddonInfo> ScanAddOns(string addOnsDir)
         {
+            return ScanAddOns(addOnsDir, null);
+        }
+
+        public static List<AddonInfo> ScanAddOns(string addOnsDir, Action<int, int, string> onProgress)
+        {
             var addons = new List<AddonInfo>();
             if (string.IsNullOrWhiteSpace(addOnsDir) || !Directory.Exists(addOnsDir))
             {
@@ -490,10 +506,10 @@ namespace WowAddonCleanerSuite
             string[] dirs = Directory.GetDirectories(addOnsDir);
             Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
 
+            var validDirs = new List<string>(dirs.Length);
             for (int i = 0; i < dirs.Length; i++)
             {
-                string dir = dirs[i];
-                string folderName = Path.GetFileName(dir);
+                string folderName = Path.GetFileName(dirs[i]);
                 if (string.IsNullOrEmpty(folderName) ||
                     folderName.StartsWith(".") ||
                     folderName.StartsWith("_") ||
@@ -501,6 +517,15 @@ namespace WowAddonCleanerSuite
                 {
                     continue;
                 }
+                validDirs.Add(dirs[i]);
+            }
+
+            int total = validDirs.Count;
+            for (int i = 0; i < total; i++)
+            {
+                string dir = validDirs[i];
+                string folderName = Path.GetFileName(dir);
+                if (onProgress != null) onProgress(i + 1, total, folderName);
 
                 string tocPath = FindBestToc(dir, folderName);
                 var info = new AddonInfo
@@ -668,27 +693,21 @@ namespace WowAddonCleanerSuite
 
                 try
                 {
-                    string[] files = Directory.GetFiles(cur);
-                    for (int f = 0; f < files.Length; f++)
+                    var di = new DirectoryInfo(cur);
+                    foreach (FileInfo fi in di.EnumerateFiles())
                     {
-                        string fp = files[f];
-                        try
-                        {
-                            totalSize += new FileInfo(fp).Length;
-                        }
-                        catch { }
+                        totalSize += fi.Length;
 
-                        if (!isLibDir && fp.EndsWith(".lua", StringComparison.OrdinalIgnoreCase))
+                        if (!isLibDir && fi.Name.EndsWith(".lua", StringComparison.OrdinalIgnoreCase))
                         {
                             luaCount++;
-                            InspectLuaFile(fp, info);
+                            InspectLuaFile(fi.FullName, fi.Length, info);
                         }
                     }
 
-                    string[] subDirs = Directory.GetDirectories(cur);
-                    for (int d = 0; d < subDirs.Length; d++)
+                    foreach (DirectoryInfo sub in di.EnumerateDirectories())
                     {
-                        stack.Push(subDirs[d]);
+                        stack.Push(sub.FullName);
                     }
                 }
                 catch { }
@@ -698,11 +717,10 @@ namespace WowAddonCleanerSuite
             info.LuaFileCount = luaCount;
         }
 
-        private static void InspectLuaFile(string luaPath, AddonInfo info)
+        private static void InspectLuaFile(string luaPath, long len, AddonInfo info)
         {
             try
             {
-                long len = new FileInfo(luaPath).Length;
                 if (len <= 0 || len > 1024 * 1024) return;
 
                 string text;
@@ -721,33 +739,36 @@ namespace WowAddonCleanerSuite
                     text = File.ReadAllText(luaPath, Encoding.UTF8);
                 }
 
-                MatchCollection slashMatches = Regex.Matches(text, @"SLASH_[A-Za-z0-9_]+\d*\s*=\s*[""'](/[^""'\s\r\n]+)[""']");
-                for (int i = 0; i < slashMatches.Count; i++)
+                if (text.IndexOf("SLASH_", StringComparison.Ordinal) >= 0)
                 {
-                    string cmd = slashMatches[i].Groups[1].Value.Trim().ToLowerInvariant();
-                    if (cmd.Length >= 2)
+                    MatchCollection slashMatches = RxSlashCmd.Matches(text);
+                    for (int i = 0; i < slashMatches.Count; i++)
                     {
-                        info.SlashCommands.Add(cmd);
+                        string cmd = slashMatches[i].Groups[1].Value.Trim().ToLowerInvariant();
+                        if (cmd.Length >= 2)
+                        {
+                            info.SlashCommands.Add(cmd);
+                        }
                     }
                 }
 
-                if (Regex.IsMatch(text, @"ActionButton_ShowOverlayGlow|ActionButton_HideOverlayGlow|LibButtonGlow|AutoCastShine"))
+                if (!info.HookSurfaces.Contains("ActionBarGlow") && RxGlowHook.IsMatch(text))
                     info.HookSurfaces.Add("ActionBarGlow");
-                if (Regex.IsMatch(text, @"(PlayerFrame|TargetFrame|CompactRaidFrame\w*)\s*(:HookScript|:SetPoint|:SetScale|:Hide)"))
+                if (!info.HookSurfaces.Contains("UnitFrames") && text.IndexOf("Frame", StringComparison.Ordinal) >= 0 && RxUnitHook.IsMatch(text))
                     info.HookSurfaces.Add("UnitFrames");
-                if (Regex.IsMatch(text, @"NAME_PLATE_UNIT_ADDED|C_NamePlate\.GetNamePlate"))
+                if (!info.HookSurfaces.Contains("NamePlates") && text.IndexOf("Plate", StringComparison.OrdinalIgnoreCase) >= 0 && RxPlateHook.IsMatch(text))
                     info.HookSurfaces.Add("NamePlates");
-                if (Regex.IsMatch(text, @"(ObjectiveTrackerFrame|QuestWatchFrame|WatchFrame)\s*(:HookScript|:SetPoint|:Hide)"))
+                if (!info.HookSurfaces.Contains("ObjectiveTracker") && text.IndexOf("Frame", StringComparison.Ordinal) >= 0 && RxObjHook.IsMatch(text))
                     info.HookSurfaces.Add("ObjectiveTracker");
-                if (Regex.IsMatch(text, @"hooksecurefunc\s*\(\s*[""']?(ToggleAllBags|OpenAllBags|ToggleBackpack|CloseAllBags)|ContainerFrame\d+.*HookScript"))
+                if (!info.HookSurfaces.Contains("Bags") && (text.IndexOf("Bags", StringComparison.Ordinal) >= 0 || text.IndexOf("ContainerFrame", StringComparison.Ordinal) >= 0) && RxBagHook.IsMatch(text))
                     info.HookSurfaces.Add("Bags");
-                if (Regex.IsMatch(text, @"ChatFrame1\b|ChatFrame_AddMessageEventFilter"))
+                if (!info.HookSurfaces.Contains("Chat") && text.IndexOf("ChatFrame", StringComparison.Ordinal) >= 0 && RxChatHook.IsMatch(text))
                     info.HookSurfaces.Add("Chat");
-                if (Regex.IsMatch(text, @"CharacterFrame\b|PaperDollFrame\b"))
+                if (!info.HookSurfaces.Contains("CharacterFrame") && (text.IndexOf("CharacterFrame", StringComparison.Ordinal) >= 0 || text.IndexOf("PaperDollFrame", StringComparison.Ordinal) >= 0) && RxCharHook.IsMatch(text))
                     info.HookSurfaces.Add("CharacterFrame");
-                if (Regex.IsMatch(text, @"GameTooltip\b|TooltipDataProcessor|OnTooltipSetItem"))
+                if (!info.HookSurfaces.Contains("Tooltip") && (text.IndexOf("Tooltip", StringComparison.Ordinal) >= 0) && RxTipHook.IsMatch(text))
                     info.HookSurfaces.Add("Tooltip");
-                if (Regex.IsMatch(text, @"MinimapCluster|Minimap:"))
+                if (!info.HookSurfaces.Contains("Minimap") && text.IndexOf("Minimap", StringComparison.Ordinal) >= 0 && RxMapHook.IsMatch(text))
                     info.HookSurfaces.Add("Minimap");
             }
             catch { }

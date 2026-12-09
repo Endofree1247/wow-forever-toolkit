@@ -27,36 +27,44 @@ namespace WowAddonCleanerSuite
             BuildUi();
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Win32.EnableDarkTitleBar(this.Handle);
+        }
+
         private void BuildUi()
         {
             this.AutoScaleMode = AutoScaleMode.None;
-            this.Text = "Восстановление аддонов из бэкапа";
-            this.BackColor = Color.FromArgb(20, 22, 29);
-            this.ForeColor = Color.FromArgb(232, 236, 244);
+            this.Text = "Восстановление аддонов — Близкие Тралла";
+            this.BackColor = WowPalette.BgDeep;
+            this.ForeColor = WowPalette.TextIvory;
             this.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
             this.StartPosition = FormStartPosition.CenterParent;
 
-            int pad = S(16);
-            int w = S(520);
+            int pad = S(18);
+            int w = S(530);
 
             var lbl = new Label
             {
                 Text = "Выберите резервную копию:",
+                Font = new Font("Georgia", 10.5f, FontStyle.Bold),
+                ForeColor = WowPalette.GoldBright,
                 Location = new Point(pad, pad),
-                Size = new Size(w, S(24))
+                Size = new Size(w, S(26))
             };
             this.Controls.Add(lbl);
 
             cmbBatch = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(30, 34, 44),
-                ForeColor = this.ForeColor,
-                Location = new Point(pad, pad + S(28)),
-                Size = new Size(w, S(28))
+                BackColor = WowPalette.InputBg,
+                ForeColor = WowPalette.TextIvory,
+                Location = new Point(pad, pad + S(32)),
+                Size = new Size(w, S(30))
             };
             for (int i = 0; i < batches.Count; i++)
             {
@@ -69,40 +77,38 @@ namespace WowAddonCleanerSuite
 
             clbFolders = new CheckedListBox
             {
-                BackColor = Color.FromArgb(30, 34, 44),
-                ForeColor = this.ForeColor,
+                BackColor = WowPalette.CardBot,
+                ForeColor = WowPalette.TextIvory,
                 BorderStyle = BorderStyle.FixedSingle,
                 CheckOnClick = true,
-                Location = new Point(pad, pad + S(66)),
+                Location = new Point(pad, pad + S(70)),
                 Size = new Size(w, S(240))
             };
             this.Controls.Add(clbFolders);
+            Win32.EnableDarkScrollBar(clbFolders.Handle);
 
-            var btnRestoreAll = new Button
+            var btnRestoreAll = new WowButton
             {
                 Text = "Восстановить выбранные",
-                BackColor = Color.FromArgb(28, 124, 138),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Location = new Point(pad, pad + S(318)),
-                Size = new Size(S(240), S(36))
+                ButtonStyle = WowButtonStyle.Teal,
+                Font = new Font("Segoe UI", 9.4f, FontStyle.Bold),
+                Location = new Point(pad, pad + S(324)),
+                Size = new Size(S(244), S(36))
             };
             btnRestoreAll.Click += BtnRestoreAll_Click;
             this.Controls.Add(btnRestoreAll);
 
-            var btnClose = new Button
+            var btnClose = new WowButton
             {
                 Text = "Закрыть",
-                BackColor = Color.FromArgb(44, 50, 66),
-                ForeColor = this.ForeColor,
-                FlatStyle = FlatStyle.Flat,
-                Location = new Point(pad + w - S(130), pad + S(318)),
+                ButtonStyle = WowButtonStyle.DarkIron,
+                Location = new Point(pad + w - S(130), pad + S(324)),
                 Size = new Size(S(130), S(36))
             };
             btnClose.Click += delegate { this.DialogResult = DialogResult.Cancel; this.Close(); };
             this.Controls.Add(btnClose);
 
-            this.ClientSize = new Size(w + pad * 2, pad + S(370));
+            this.ClientSize = new Size(w + pad * 2, pad + S(376));
             if (batches.Count > 0) cmbBatch.SelectedIndex = 0;
         }
 

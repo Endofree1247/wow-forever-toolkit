@@ -1,7 +1,9 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$distExe = Join-Path (Split-Path -Parent $projectDir) "WowForeverToolkit.exe"
+$parentDir = Split-Path -Parent $projectDir
+$brandedExe = Join-Path $parentDir "Близкие Тралла.exe"
+$distExe = Join-Path $parentDir "WowForeverToolkit.exe"
 $localExe = Join-Path $projectDir "WowForeverToolkit.exe"
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 
@@ -28,13 +30,16 @@ $sources = Get-ChildItem -Path (Join-Path $projectDir "src") -Filter "*.cs" | Fo
     /r:System.IO.Compression.dll `
     /r:System.IO.Compression.FileSystem.dll `
     /r:System.Web.Extensions.dll `
-    "/out:$distExe" `
+    "/out:$brandedExe" `
     @sources
 
 if ($LASTEXITCODE -ne 0) {
     throw "csc.exe failed with exit code $LASTEXITCODE"
 }
 
-Copy-Item -Path $distExe -Destination $localExe -Force
-$len = (Get-Item $distExe).Length
-Write-Output ("Built OK: {0} ({1:N0} bytes / {2:N1} KB)" -f $distExe, $len, ($len / 1024.0))
+Copy-Item -Path $brandedExe -Destination $distExe -Force
+Copy-Item -Path $brandedExe -Destination $localExe -Force
+
+$len = (Get-Item $brandedExe).Length
+Write-Output ("Built OK: {0} ({1:N0} bytes / {2:N1} KB)" -f $brandedExe, $len, ($len / 1024.0))
+Write-Output ("Release asset synced: {0}" -f $localExe)
