@@ -14,7 +14,8 @@ namespace WowAddonCleanerSuite
         Arcane,
         DarkIron,
         Danger,
-        AmberGold
+        AmberGold,
+        Copper
     }
 
     public enum WowIconKind
@@ -23,7 +24,8 @@ namespace WowAddonCleanerSuite
         CyrillicRune,
         HdCrystal,
         ClickerKey,
-        MacroScroll
+        MacroScroll,
+        TweaksGear
     }
 
     public static class WowPalette
@@ -55,6 +57,7 @@ namespace WowAddonCleanerSuite
         public static readonly Color SapphireTeal = Color.FromArgb(34, 142, 158);
         public static readonly Color FelEmerald = Color.FromArgb(46, 150, 92);
         public static readonly Color AmberGold = Color.FromArgb(208, 146, 48);
+        public static readonly Color CopperFlame = Color.FromArgb(198, 108, 44);
 
         public static readonly Color StatusGood = Color.FromArgb(102, 214, 138);
         public static readonly Color StatusWarn = Color.FromArgb(244, 206, 108);
@@ -381,6 +384,13 @@ namespace WowAddonCleanerSuite
                     txtCol = Color.FromArgb(255, 240, 186);
                     break;
 
+                case WowButtonStyle.Copper:
+                    topCol = Color.FromArgb(164, 84, 34);
+                    botCol = Color.FromArgb(98, 46, 18);
+                    borderCol = Color.FromArgb(214, 148, 86);
+                    txtCol = Color.FromArgb(255, 232, 198);
+                    break;
+
                 default: // DarkIron
                     topCol = Color.FromArgb(52, 44, 38);
                     botCol = Color.FromArgb(32, 27, 24);
@@ -638,6 +648,28 @@ namespace WowAddonCleanerSuite
                     g.DrawLine(inkPen, cx - 7 * u, cy - 6 * u, cx + 6 * u, cy - 6 * u);
                     g.DrawLine(inkPen, cx - 7 * u, cy, cx + 8 * u, cy);
                     g.DrawLine(inkPen, cx - 7 * u, cy + 6 * u, cx + 3 * u, cy + 6 * u);
+                }
+            }
+            else if (kind == WowIconKind.TweaksGear)
+            {
+                using (var gearFill = new SolidBrush(Color.FromArgb(182, 112, 46)))
+                using (var rimPen = new Pen(WowPalette.GoldBright, 2.2f * u))
+                using (var toothPen = new Pen(WowPalette.GoldBright, 3.2f * u))
+                using (var holeBr = new SolidBrush(Color.FromArgb(26, 20, 16)))
+                {
+                    for (int t = 0; t < 8; t++)
+                    {
+                        double ang = t * Math.PI / 4.0;
+                        float x1 = cx + (float)Math.Cos(ang) * 10f * u;
+                        float y1 = cy + (float)Math.Sin(ang) * 10f * u;
+                        float x2 = cx + (float)Math.Cos(ang) * 15f * u;
+                        float y2 = cy + (float)Math.Sin(ang) * 15f * u;
+                        g.DrawLine(toothPen, x1, y1, x2, y2);
+                    }
+                    g.FillEllipse(gearFill, cx - 11 * u, cy - 11 * u, 22 * u, 22 * u);
+                    g.DrawEllipse(rimPen, cx - 11 * u, cy - 11 * u, 22 * u, 22 * u);
+                    g.FillEllipse(holeBr, cx - 4.5f * u, cy - 4.5f * u, 9 * u, 9 * u);
+                    g.DrawEllipse(rimPen, cx - 4.5f * u, cy - 4.5f * u, 9 * u, 9 * u);
                 }
             }
             else // ClickerKey

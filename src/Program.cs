@@ -11,10 +11,10 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Близкие Тралла")]
-[assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, фикс кириллицы, HD-иконки и фоновый Enter-кликер")]
+[assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, шрифты и кириллица, калькулятор макросов, твикер FPS/CVar/WTF, HD-иконки и кликер")]
 [assembly: AssemblyProduct("Близкие Тралла")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace WowAddonCleanerSuite
 {
@@ -24,6 +24,7 @@ namespace WowAddonCleanerSuite
         Addons,
         Fonts,
         Macros,
+        Tweaks,
         Icons,
         Clicker
     }
@@ -41,6 +42,7 @@ namespace WowAddonCleanerSuite
             string initialPath = null;
             string initialAddOns = null;
             AppView initialView = AppView.Home;
+            int initialSubTab = 0;
             string justUpdatedTag = null;
             bool runSelfTest = false;
             string selfTestOut = null;
@@ -63,8 +65,11 @@ namespace WowAddonCleanerSuite
                     {
                         string v = arg.Substring("--view=".Length).Trim('"').ToLowerInvariant();
                         if (v == "addons") initialView = AppView.Addons;
-                        else if (v == "fonts") initialView = AppView.Fonts;
+                        else if (v == "fonts") { initialView = AppView.Fonts; initialSubTab = 0; }
+                        else if (v == "clientfonts") { initialView = AppView.Fonts; initialSubTab = 1; }
                         else if (v == "macros") initialView = AppView.Macros;
+                        else if (v == "tweaks") { initialView = AppView.Tweaks; initialSubTab = 0; }
+                        else if (v == "maintenance") { initialView = AppView.Tweaks; initialSubTab = 1; }
                         else if (v == "icons") initialView = AppView.Icons;
                         else if (v == "clicker") initialView = AppView.Clicker;
                         else initialView = AppView.Home;
@@ -107,7 +112,7 @@ namespace WowAddonCleanerSuite
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm(initialPath, initialAddOns, initialView, justUpdatedTag));
+            Application.Run(new MainForm(initialPath, initialAddOns, initialView, initialSubTab, justUpdatedTag));
             return 0;
         }
     }
@@ -199,15 +204,34 @@ namespace WowAddonCleanerSuite
                     FallbackSelfPlayer = true
                 });
                 bool m3Ok = m3.CharCount <= 255 && !m3.ExceedsWowLimit &&
+                            !string.IsNullOrEmpty(m3.ExplanationText) &&
+                            m3.ExplanationText.IndexOf("Shift", StringComparison.Ordinal) >= 0 &&
                             m3.MacroText.IndexOf("[mod:shift,@mouseover,help,nodead][mod:shift,help,nodead][mod:shift,@player] Свет небес", StringComparison.Ordinal) >= 0 &&
                             m3.MacroText.IndexOf("[mod:alt,@mouseover,help,nodead][mod:alt,help,nodead][mod:alt,@player] Очищение", StringComparison.Ordinal) >= 0 &&
                             m4.CharCount <= 255 && !m4.ExceedsWowLimit &&
                             m4.MacroText.IndexOf("[mod:shift,@mouseover,help,nodead][mod:shift,help,nodead][mod:shift,@player] Свет небес(Уровень 1)", StringComparison.Ordinal) >= 0;
 
-                bool macroOk = m1Ok && m2Ok && m3Ok;
+                // Validate all 9 classes x presets fit <= 255 chars and have scenario explanation
+                string[] classNames = MacroBuilder.GetClassNames();
+                bool presetsOk = (classNames.Length == 9);
+                for (int ci = 0; ci < classNames.Length; ci++)
+                {
+                    List<ClassMacroPreset> cps = MacroBuilder.GetPresetsForClass(classNames[ci]);
+                    if (cps.Count < 3) presetsOk = false;
+                    for (int pi = 0; pi < cps.Count; pi++)
+                    {
+                        MacroBuildResult pr = MacroBuilder.Build(cps[pi].Spec);
+                        if (string.IsNullOrEmpty(pr.MacroText) || pr.ExceedsWowLimit || string.IsNullOrEmpty(pr.ExplanationText))
+                        {
+                            presetsOk = false;
+                        }
+                    }
+                }
+
+                bool macroOk = m1Ok && m2Ok && m3Ok && presetsOk;
                 log.Add((macroOk ? "PASS" : "FAIL") + string.Format(
-                    ": MacroBuilder (mouseover={0}, modRank={1}, combo={2}, comboLen={3}, rankComboLen={4})",
-                    m1Ok, m2Ok, m3Ok, m3.CharCount, m4.CharCount));
+                    ": MacroBuilder (mouseover={0}, modRank={1}, combo={2}, allClasses={3}, comboLen={4}, rankComboLen={5})",
+                    m1Ok, m2Ok, m3Ok, presetsOk, m3.CharCount, m4.CharCount));
                 if (!macroOk) allPass = false;
 
                 // 3. IconsEngine detection + release resolution + synthetic zip extract/config/uninstall
@@ -359,6 +383,96 @@ namespace WowAddonCleanerSuite
                     ": AnalyzerEngine & BackupManager (progress={0}, exact={1}, slash={2}, child={3}, locale={4}, stub={5}, backup={6})",
                     progressHits, hasExact, hasSlash, childOk, hasLocale, hasStub, backupOk));
                 if (!analyzerOk) allPass = false;
+
+                // 6. SettingsStore, ConfigWtfManager, MaintenanceManager, ClientFontManager, MacroFileStore synthetic tests
+                string cfgJsonPath = Path.Combine(tempRoot, "settings.json");
+                var sOrig = new UserSettings
+                {
+                    ClickerIntervalMs = 777,
+                    ClickerHotkey = "F9",
+                    ClickerMinimizeToTray = false,
+                    MacroClassIndex = 3
+                };
+                SettingsStore.Save(sOrig, cfgJsonPath);
+                UserSettings sLoaded = SettingsStore.Load(cfgJsonPath);
+                bool settingsOk = sLoaded.ClickerIntervalMs == 777 && sLoaded.ClickerHotkey == "F9" && !sLoaded.ClickerMinimizeToTray && sLoaded.MacroClassIndex == 3;
+
+                string cfgBak;
+                var cvUpdates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                cvUpdates["maxFPS"] = "240";
+                cvUpdates["SpellQueueWindow"] = "120";
+                ConfigWtfManager.ApplyCVars(tempRoot, cvUpdates, out cfgBak);
+                Dictionary<string, string> cvRead = ConfigWtfManager.ReadCVars(tempRoot);
+                bool cvarPatchOk = !string.IsNullOrEmpty(cfgBak) && File.Exists(cfgBak) &&
+                                   cvRead.ContainsKey("maxFPS") && cvRead["maxFPS"] == "240" &&
+                                   cvRead.ContainsKey("SpellQueueWindow") && cvRead["SpellQueueWindow"] == "120" &&
+                                   cvRead.ContainsKey("sound") && cvRead["sound"] == "1";
+                ConfigWtfManager.RestoreConfigBackup(tempRoot, cfgBak);
+                Dictionary<string, string> cvRestored = ConfigWtfManager.ReadCVars(tempRoot);
+                bool cvarRestoreOk = !cvRestored.ContainsKey("SpellQueueWindow") && cvarPatchOk;
+
+                // Maintenance: Junk + Orphan SavedVariables + ZIP Snapshot + Restore
+                string cacheDir = Path.Combine(tempRoot, "Cache");
+                Directory.CreateDirectory(cacheDir);
+                File.WriteAllText(Path.Combine(cacheDir, "wdb.tmp"), "123456", new UTF8Encoding(false));
+                JunkStats jsBefore = MaintenanceManager.ScanJunk(tempRoot);
+                long freedBytes;
+                int cleanedFiles = MaintenanceManager.CleanJunk(tempRoot, true, false, false, out freedBytes);
+                bool junkOk = jsBefore.CacheFiles == 1 && cleanedFiles == 1 && freedBytes == 6 && !File.Exists(Path.Combine(cacheDir, "wdb.tmp"));
+
+                string svTestDir = Path.Combine(wtfDir, "Account\\12345#1\\SavedVariables");
+                Directory.CreateDirectory(svTestDir);
+                File.WriteAllText(Path.Combine(keepDir, "KeepMe.toc"), "## Interface: 16001\r\n## SavedVariables: KeptCustomDB\r\n", new UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(svTestDir, "KeptCustomDB.lua"), "KeptCustomDB = {}", new UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(svTestDir, "DeadDeletedAddon.lua"), "DeadDB = {}", new UTF8Encoding(false));
+                List<OrphanSvItem> orphans = MaintenanceManager.FindOrphanSavedVariables(tempRoot);
+                string orphanBak;
+                int movedOrph = MaintenanceManager.BackupAndRemoveOrphans(tempRoot, orphans, out orphanBak);
+                bool orphanOk = orphans.Count == 1 && orphans[0].FileName == "DeadDeletedAddon.lua" &&
+                                File.Exists(Path.Combine(svTestDir, "KeptCustomDB.lua")) &&
+                                !File.Exists(Path.Combine(svTestDir, "DeadDeletedAddon.lua")) && movedOrph == 1;
+
+                string zipSnap = MaintenanceManager.CreateWtfSnapshot(tempRoot, null);
+                List<WtfBackupInfo> snaps = MaintenanceManager.ListWtfSnapshots(tempRoot);
+                File.Delete(Path.Combine(svTestDir, "KeptCustomDB.lua"));
+                int zipRestored = MaintenanceManager.RestoreWtfSnapshot(tempRoot, zipSnap);
+                bool wtfSnapOk = snaps.Count == 1 && zipRestored >= 1 && File.Exists(Path.Combine(svTestDir, "KeptCustomDB.lua"));
+
+                // ClientFontManager: apply + slug protection + reset
+                string fontsDir = Path.Combine(tempRoot, "Fonts");
+                Directory.CreateDirectory(fontsDir);
+                string slugPath = Path.Combine(fontsDir, "615960.slug");
+                File.WriteAllText(slugPath, "SLUGDATA", new UTF8Encoding(false));
+                string srcCyrTtf = Path.Combine(tempRoot, "CyrSource.ttf");
+                File.WriteAllBytes(srcCyrTtf, ttfLatinAndCyr);
+                string fontBak;
+                int fontCopied = ClientFontManager.ApplyGlobalFont(tempRoot, srcCyrTtf, out fontBak);
+                bool cfApplyOk = fontCopied == ClientFontManager.ManagedFontFiles.Length &&
+                                 File.Exists(Path.Combine(fontsDir, "FRIZQT___CYR.TTF")) &&
+                                 File.Exists(slugPath);
+                int fontReset = ClientFontManager.ResetToBlizzardDefault(tempRoot);
+                bool cfResetOk = fontReset == ClientFontManager.ManagedFontFiles.Length &&
+                                 !File.Exists(Path.Combine(fontsDir, "FRIZQT___CYR.TTF")) &&
+                                 File.Exists(slugPath);
+
+                // MacroFileStore: create & update VER 3 macros-cache.txt
+                string accDir = Path.Combine(wtfDir, "Account\\12345#1");
+                string mCachePath = Path.Combine(accDir, "macros-cache.txt");
+                File.WriteAllText(mCachePath, "VER 3 0000000000000001 \"OldMacro\" \"Ability_Seal\"\n/say hi\nEND\n", new UTF8Encoding(false));
+                bool upd1, upd2; string bak1, bak2;
+                MacroFileStore.SaveMacroToFile(mCachePath, "ХилМаусовер", "#showtooltip\n/cast [@mouseover,help] Вспышка света", false, out upd1, out bak1);
+                MacroFileStore.SaveMacroToFile(mCachePath, "ХилМаусовер", "#showtooltip\n/cast [@mouseover,help] Свет небес", false, out upd2, out bak2);
+                string mFinal = File.ReadAllText(mCachePath, new UTF8Encoding(false));
+                bool mStoreOk = !upd1 && upd2 && File.Exists(bak1) &&
+                                mFinal.IndexOf("OldMacro", StringComparison.Ordinal) >= 0 &&
+                                mFinal.IndexOf("Свет небес", StringComparison.Ordinal) >= 0 &&
+                                mFinal.IndexOf("Вспышка света", StringComparison.Ordinal) < 0;
+
+                bool v120Ok = settingsOk && cvarRestoreOk && junkOk && orphanOk && wtfSnapOk && cfApplyOk && cfResetOk && mStoreOk;
+                log.Add((v120Ok ? "PASS" : "FAIL") + string.Format(
+                    ": v1.2.0 Tweaks (settings={0}, cvar={1}, junk={2}, orphan={3}, wtfZip={4}, clientFont={5}, resetSlugSafe={6}, macroFile={7})",
+                    settingsOk, cvarRestoreOk, junkOk, orphanOk, wtfSnapOk, cfApplyOk, cfResetOk, mStoreOk));
+                if (!v120Ok) allPass = false;
             }
             catch (Exception ex)
             {

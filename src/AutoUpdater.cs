@@ -28,7 +28,7 @@ namespace WowAddonCleanerSuite
 
     public static class AppUpdater
     {
-        public const string CurrentVersion = "1.1.0";
+        public const string CurrentVersion = "1.2.0";
         public const string RepoOwner = "Endofree1247";
         public const string RepoName = "wow-forever-toolkit";
         public const string RepoUrl = "https://github.com/Endofree1247/wow-forever-toolkit";

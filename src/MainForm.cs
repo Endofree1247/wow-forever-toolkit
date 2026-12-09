@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Text;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -36,6 +39,7 @@ namespace WowAddonCleanerSuite
         private int bodyH;
 
         private AppView activeView = AppView.Home;
+        private int initialSubTab;
         private readonly string initialPathArg;
         private readonly string initialAddOnsArg;
         private readonly string justUpdatedTag;
@@ -43,12 +47,19 @@ namespace WowAddonCleanerSuite
         private List<string> cachedClients;
         private string cachedWowDir;
         private bool suppressClientSelectionChanged;
+        private UserSettings userSettings = new UserSettings();
+        private bool settingsLoaded;
+
+        // Tray icon (QoL)
+        private NotifyIcon trayIcon;
+        private ToolStripMenuItem trayClickerMenuItem;
 
         // Header
         private WowButton btnBack;
         private Label lblBrand;
         private Label lblVersion;
         private Label lblHeaderClickerPill;
+        private WowButton btnLaunchWow;
         private WowButton btnGithub;
         private WowButton btnUpdate;
 
@@ -58,6 +69,7 @@ namespace WowAddonCleanerSuite
         private Panel pnlViewAddons;
         private Panel pnlViewFonts;
         private Panel pnlViewMacros;
+        private Panel pnlViewTweaks;
         private Panel pnlViewIcons;
         private Panel pnlViewClicker;
         private Label lblHomeClickerState;
@@ -85,7 +97,13 @@ namespace WowAddonCleanerSuite
         private List<ConflictGroup> allGroups = new List<ConflictGroup>();
         private ConflictGroup selectedGroup;
 
-        // View 2: Font / Cyrillic Fixer
+        // View 2: Fonts & Cyrillic (2 subtabs: Addon Squares Fixer + Client Global Fonts)
+        private int activeFontSubTab;
+        private WowButton btnSubFontAddons;
+        private WowButton btnSubFontGlobal;
+        private Panel pnlFontsAddonsSub;
+        private Panel pnlFontsGlobalSub;
+
         private bool fontsInitialized;
         private bool fontsScanning;
         private bool fontsApplying;
@@ -109,7 +127,20 @@ namespace WowAddonCleanerSuite
         private List<AddonFontReport> fontReports = new List<AddonFontReport>();
         private bool suppressFontCheckEvent;
 
-        // View 2b: Macro Calculator
+        private bool clientFontsInitialized;
+        private TextBox txtGlobalFontWowDir;
+        private Label lblGlobalFontStatus;
+        private ListBox lstGlobalFonts;
+        private Panel pnlFontPreview;
+        private Label lblGlobalFontBottom;
+        private List<CyrillicFontOption> globalFontOptions = new List<CyrillicFontOption>();
+        private string customFontOverridePath;
+        private PrivateFontCollection previewFontCollection;
+        private IntPtr previewFontMemPtr = IntPtr.Zero;
+        private FontFamily previewFontFamily;
+
+        // View 3: Macro Calculator + Scenarios + Direct Save
+        private bool macrosInitialized;
         private RadioButton rbMacroMouseover;
         private RadioButton rbMacroModifier;
         private RadioButton rbMacroCombo;
@@ -127,12 +158,56 @@ namespace WowAddonCleanerSuite
         private CheckBox chkMacroSelf;
         private CheckBox chkMacroStopCast;
         private CheckBox chkMacroStartAttack;
+        private CheckBox chkMacroTrinkets;
+        private ComboBox cmbMacroClass;
+        private WowButton[] btnMacroPresets = new WowButton[3];
+        private List<ClassMacroPreset> currentClassPresets = new List<ClassMacroPreset>();
         private TextBox txtMacroOutput;
         private Label lblMacroLength;
+        private TextBox txtMacroExplain;
         private Label lblMacroCopyStatus;
+        private TextBox txtMacroSaveName;
+        private ComboBox cmbMacroSaveTarget;
+        private List<WowMacroTarget> macroSaveTargets = new List<WowMacroTarget>();
         private bool suppressMacroUpdate;
 
-        // View 3: HD Icons
+        // View 4: FPS, CVar & WTF Maintenance (2 subtabs)
+        private int activeTweakSubTab;
+        private bool tweaksInitialized;
+        private WowButton btnSubTweakCvar;
+        private WowButton btnSubTweakMaint;
+        private Panel pnlTweaksCvarSub;
+        private Panel pnlTweaksMaintSub;
+        private TextBox txtTweakWowDir;
+
+        private CheckBox chkCvarUseMaxFps;
+        private NumericUpDown nudCvarMaxFps;
+        private CheckBox chkCvarUseMaxFpsBk;
+        private NumericUpDown nudCvarMaxFpsBk;
+        private NumericUpDown nudCvarSqw;
+        private CheckBox chkCvarRawMouse;
+        private CheckBox chkCvarPreload;
+        private NumericUpDown nudCvarCamera;
+        private ComboBox cmbCvarWeather;
+        private CheckBox chkCvarNoGlow;
+        private CheckBox chkCvarNoDeath;
+        private CheckBox chkCvarAutoLoot;
+        private Label lblCvarStatus;
+        private WowButton btnCvarRollback;
+
+        private CheckBox chkCleanCache;
+        private CheckBox chkCleanErrors;
+        private CheckBox chkCleanLogs;
+        private CheckedListBox clbOrphanSv;
+        private List<OrphanSvItem> orphanItems = new List<OrphanSvItem>();
+        private WowButton btnCleanExecute;
+        private ListBox lstWtfBackups;
+        private List<WtfBackupInfo> wtfBackups = new List<WtfBackupInfo>();
+        private WowButton btnWtfCreateZip;
+        private WowButton btnWtfRestoreZip;
+        private Label lblMaintStatus;
+
+        // View 5: HD Icons
         private bool iconsInitialized;
         private int iconValidateSeq;
         private TextBox txtIconPath;
@@ -153,7 +228,7 @@ namespace WowAddonCleanerSuite
         private CancellationTokenSource iconCts;
         private bool isIconBusy;
 
-        // View 4: Background Enter Clicker
+        // View 6: Background Enter Clicker
         private bool clickerInitialized;
         private ComboBox cmbClickWindows;
         private WowButton btnClickRefresh;
@@ -165,6 +240,7 @@ namespace WowAddonCleanerSuite
         private ComboBox cmbClickHotkey;
         private CheckBox chkClickSendChar;
         private CheckBox chkClickTopMost;
+        private CheckBox chkClickTray;
         private WowButton btnClickToggle;
         private WowButton btnClickTest;
         private Label lblClickStatus;
@@ -196,11 +272,12 @@ namespace WowAddonCleanerSuite
             return (int)Math.Ceiling(px * dpiScale);
         }
 
-        public MainForm(string initialPath, string initialAddOnsDir, AppView initialView, string justUpdatedTag)
+        public MainForm(string initialPath, string initialAddOnsDir, AppView initialView, int initialSubTab, string justUpdatedTag)
         {
             // Strictly ZERO disk/registry/process I/O in constructor for instant window open
             this.initialPathArg = initialPath;
             this.initialAddOnsArg = initialAddOnsDir;
+            this.initialSubTab = initialSubTab;
             this.justUpdatedTag = justUpdatedTag;
 
             currentIconRelease = new ReleaseInfo
@@ -218,13 +295,21 @@ namespace WowAddonCleanerSuite
             try
             {
                 Icon exeIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-                if (exeIcon != null) this.Icon = exeIcon;
+                if (exeIcon != null)
+                {
+                    this.Icon = exeIcon;
+                    if (trayIcon != null) trayIcon.Icon = exeIcon;
+                }
             }
             catch { }
+
+            if (initialView == AppView.Fonts && initialSubTab == 1) SwitchFontSubTab(1, false);
+            if (initialView == AppView.Tweaks && initialSubTab == 1) SwitchTweakSubTab(1);
 
             NavigateTo(initialView, false);
 
             this.Shown += OnFormShown;
+            this.Resize += OnFormResize;
             this.FormClosing += OnFormClosing;
         }
 
@@ -247,8 +332,9 @@ namespace WowAddonCleanerSuite
             this.BackColor = ColBg;
             this.ForeColor = ColText;
             this.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
-            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
+            this.MinimizeBox = true;
             this.StartPosition = FormStartPosition.CenterScreen;
 
             pad = S(18);
@@ -256,6 +342,8 @@ namespace WowAddonCleanerSuite
             innerW = totalW - pad * 2;
             headerH = S(60);
             bodyH = S(616);
+
+            SetupTrayIcon();
 
             // Top Forged Iron & Gold Header Strip
             var pnlHeader = new WowPanel
@@ -276,7 +364,7 @@ namespace WowAddonCleanerSuite
                 }
             };
 
-            btnBack = CreateButton("← В меню", pad, S(13), S(106), S(34), WowButtonStyle.DarkIron);
+            btnBack = CreateButton("← В меню", pad, S(13), S(104), S(34), WowButtonStyle.DarkIron);
             btnBack.Font = new Font("Segoe UI", 9.2f, FontStyle.Bold);
             btnBack.Visible = false;
             btnBack.Click += delegate { NavigateTo(AppView.Home, true); };
@@ -290,7 +378,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Location = new Point(pad, S(12)),
-                Size = new Size(S(216), S(36)),
+                Size = new Size(S(212), S(36)),
                 Cursor = Cursors.Hand
             };
             lblBrand.Click += delegate { if (activeView != AppView.Home) NavigateTo(AppView.Home, true); };
@@ -299,24 +387,42 @@ namespace WowAddonCleanerSuite
             lblVersion = new Label
             {
                 Text = string.Format("v{0}  •  проверка GitHub...", AppUpdater.CurrentVersion),
-                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Location = new Point(pad + S(222), S(15)),
-                Size = new Size(S(380), S(30))
+                Location = new Point(pad + S(218), S(15)),
+                Size = new Size(S(300), S(30))
             };
             pnlHeader.Controls.Add(lblVersion);
 
+            btnUpdate = CreateButton("Проверить обновления", totalW - pad - S(204), S(13), S(204), S(34), WowButtonStyle.DarkIron);
+            btnUpdate.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            btnUpdate.Click += BtnUpdate_Click;
+            pnlHeader.Controls.Add(btnUpdate);
+
+            btnGithub = CreateButton("GitHub", btnUpdate.Left - S(8) - S(76), S(13), S(76), S(34), WowButtonStyle.DarkIron);
+            btnGithub.Click += delegate
+            {
+                try { Process.Start(new ProcessStartInfo(AppUpdater.RepoUrl) { UseShellExecute = true }); }
+                catch { }
+            };
+            pnlHeader.Controls.Add(btnGithub);
+
+            btnLaunchWow = CreateButton("▶ WoW", btnGithub.Left - S(8) - S(94), S(13), S(94), S(34), WowButtonStyle.HordeCrimson);
+            btnLaunchWow.Font = new Font("Segoe UI", 9.2f, FontStyle.Bold);
+            btnLaunchWow.Click += BtnLaunchWow_Click;
+            pnlHeader.Controls.Add(btnLaunchWow);
+
             lblHeaderClickerPill = new Label
             {
-                Text = "● Кликер активен",
-                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
+                Text = "● Кликер (F8)",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 ForeColor = ColGood,
                 BackColor = Color.FromArgb(24, 58, 42),
                 TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(totalW - pad - S(480), S(15)),
-                Size = new Size(S(156), S(30)),
+                Location = new Point(btnLaunchWow.Left - S(10) - S(132), S(15)),
+                Size = new Size(S(132), S(30)),
                 Visible = false,
                 Cursor = Cursors.Hand
             };
@@ -329,19 +435,6 @@ namespace WowAddonCleanerSuite
             };
             lblHeaderClickerPill.Click += delegate { NavigateTo(AppView.Clicker, true); };
             pnlHeader.Controls.Add(lblHeaderClickerPill);
-
-            btnGithub = CreateButton("GitHub", totalW - pad - S(316), S(13), S(88), S(34), WowButtonStyle.DarkIron);
-            btnGithub.Click += delegate
-            {
-                try { Process.Start(new ProcessStartInfo(AppUpdater.RepoUrl) { UseShellExecute = true }); }
-                catch { }
-            };
-            pnlHeader.Controls.Add(btnGithub);
-
-            btnUpdate = CreateButton("Проверить обновления", totalW - pad - S(220), S(13), S(220), S(34), WowButtonStyle.DarkIron);
-            btnUpdate.Font = new Font("Segoe UI", 9.1f, FontStyle.Bold);
-            btnUpdate.Click += BtnUpdate_Click;
-            pnlHeader.Controls.Add(btnUpdate);
 
             this.Controls.Add(pnlHeader);
 
@@ -369,6 +462,7 @@ namespace WowAddonCleanerSuite
             pnlViewAddons = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
             pnlViewFonts = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
             pnlViewMacros = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
+            pnlViewTweaks = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
             pnlViewIcons = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
             pnlViewClicker = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
 
@@ -376,6 +470,7 @@ namespace WowAddonCleanerSuite
             pnlBody.Controls.Add(pnlViewAddons);
             pnlBody.Controls.Add(pnlViewFonts);
             pnlBody.Controls.Add(pnlViewMacros);
+            pnlBody.Controls.Add(pnlViewTweaks);
             pnlBody.Controls.Add(pnlViewIcons);
             pnlBody.Controls.Add(pnlViewClicker);
 
@@ -383,6 +478,7 @@ namespace WowAddonCleanerSuite
             BuildCleanerView();
             BuildFontsView();
             BuildMacrosView();
+            BuildTweaksView();
             BuildIconsView();
             BuildClickerView();
 
@@ -390,46 +486,139 @@ namespace WowAddonCleanerSuite
             this.ResumeLayout(false);
         }
 
+        private void SetupTrayIcon()
+        {
+            var menu = new ContextMenuStrip();
+            var mOpen = new ToolStripMenuItem("Открыть «Близкие Тралла»");
+            mOpen.Click += delegate { RestoreFromTray(); };
+            menu.Items.Add(mOpen);
+
+            trayClickerMenuItem = new ToolStripMenuItem("Запустить кликер (F8)");
+            trayClickerMenuItem.Click += delegate
+            {
+                if (clickIsRunning) StopClicker();
+                else StartClicker();
+            };
+            menu.Items.Add(trayClickerMenuItem);
+
+            menu.Items.Add(new ToolStripSeparator());
+            var mExit = new ToolStripMenuItem("Выход");
+            mExit.Click += delegate { this.Close(); };
+            menu.Items.Add(mExit);
+
+            trayIcon = new NotifyIcon
+            {
+                Text = "Близкие Тралла — WoW Forever Toolkit",
+                Visible = false,
+                ContextMenuStrip = menu
+            };
+            trayIcon.DoubleClick += delegate { RestoreFromTray(); };
+        }
+
+        private void RestoreFromTray()
+        {
+            this.Show();
+            if (this.WindowState == FormWindowState.Minimized)
+            {
+                this.WindowState = FormWindowState.Normal;
+            }
+            this.Activate();
+            if (trayIcon != null && !clickIsRunning)
+            {
+                trayIcon.Visible = false;
+            }
+        }
+
+        private void OnFormResize(object sender, EventArgs e)
+        {
+            if (this.WindowState == FormWindowState.Minimized &&
+                clickIsRunning &&
+                chkClickTray != null && chkClickTray.Checked &&
+                trayIcon != null)
+            {
+                trayIcon.Visible = true;
+                this.Hide();
+            }
+        }
+
+        private async void BtnLaunchWow_Click(object sender, EventArgs e)
+        {
+            btnLaunchWow.Enabled = false;
+            string wowDir = await ResolveWowDirAsync();
+            btnLaunchWow.Enabled = true;
+
+            if (string.IsNullOrEmpty(wowDir) || !Directory.Exists(wowDir))
+            {
+                MessageBox.Show(this, "Папка World of Warcraft (_forever_) не найдена.\nУкажите её в любом разделе или в HD-иконках.", "Клиент не найден", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string exePath = Path.Combine(wowDir, "Wow.exe");
+            if (!File.Exists(exePath))
+            {
+                MessageBox.Show(this, "Файл Wow.exe не найден в папке:\n" + wowDir, "Wow.exe не найден", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    WorkingDirectory = wowDir,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось запустить Wow.exe:\n" + ex.Message, "Ошибка запуска", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async Task<string> ResolveWowDirAsync()
+        {
+            if (!string.IsNullOrEmpty(cachedWowDir) && Directory.Exists(cachedWowDir))
+            {
+                return cachedWowDir;
+            }
+            if (!string.IsNullOrWhiteSpace(initialPathArg) && Directory.Exists(initialPathArg))
+            {
+                cachedWowDir = IconsCore.NormalizeWowDir(initialPathArg);
+                return cachedWowDir;
+            }
+            if (!string.IsNullOrEmpty(userSettings.LastWowDir) && Directory.Exists(userSettings.LastWowDir))
+            {
+                cachedWowDir = userSettings.LastWowDir;
+                return cachedWowDir;
+            }
+            string detected = await Task.Run(() => IconsCore.DetectWowForeverDir());
+            if (!string.IsNullOrEmpty(detected)) cachedWowDir = detected;
+            return cachedWowDir;
+        }
+
         private void UpdateHeaderLayout()
         {
             bool onHome = (activeView == AppView.Home);
             btnBack.Visible = !onHome;
-            int brandX = onHome ? pad : (pad + S(116));
-            int brandW = S(214);
+            int brandX = onHome ? pad : (pad + S(112));
+            int brandW = S(210);
             lblBrand.Location = new Point(brandX, S(12));
             lblBrand.Size = new Size(brandW, S(36));
 
             int verX = brandX + brandW + S(8);
             int rightLimit = lblHeaderClickerPill.Visible
-                ? lblHeaderClickerPill.Left - S(10)
-                : btnGithub.Left - S(10);
+                ? lblHeaderClickerPill.Left - S(8)
+                : btnLaunchWow.Left - S(10);
             lblVersion.Location = new Point(verX, S(15));
-            lblVersion.Size = new Size(Math.Max(S(130), rightLimit - verX), S(30));
+            lblVersion.Size = new Size(Math.Max(S(110), rightLimit - verX), S(30));
 
-            if (onHome)
-            {
-                this.Text = "Близкие Тралла — Набор утилит для WoW Forever";
-            }
-            else if (activeView == AppView.Addons)
-            {
-                this.Text = "Близкие Тралла — Очистка аддонов";
-            }
-            else if (activeView == AppView.Fonts)
-            {
-                this.Text = "Близкие Тралла — Фикс кириллицы и шрифтов";
-            }
-            else if (activeView == AppView.Macros)
-            {
-                this.Text = "Близкие Тралла — Калькулятор макросов";
-            }
-            else if (activeView == AppView.Icons)
-            {
-                this.Text = "Близкие Тралла — HD-иконки (256x256)";
-            }
-            else if (activeView == AppView.Clicker)
-            {
-                this.Text = "Близкие Тралла — Фоновый Enter-кликер";
-            }
+            if (onHome) this.Text = "Близкие Тралла — Набор утилит для WoW Forever";
+            else if (activeView == AppView.Addons) this.Text = "Близкие Тралла — Очистка аддонов";
+            else if (activeView == AppView.Fonts) this.Text = "Близкие Тралла — Шрифты и кириллица";
+            else if (activeView == AppView.Macros) this.Text = "Близкие Тралла — Калькулятор макросов";
+            else if (activeView == AppView.Tweaks) this.Text = "Близкие Тралла — FPS, CVar и Бэкап WTF";
+            else if (activeView == AppView.Icons) this.Text = "Близкие Тралла — HD-иконки (256x256)";
+            else if (activeView == AppView.Clicker) this.Text = "Близкие Тралла — Фоновый Enter-кликер";
         }
 
         private void NavigateTo(AppView view, bool triggerLazyInit)
@@ -439,6 +628,7 @@ namespace WowAddonCleanerSuite
             pnlViewAddons.Visible = (view == AppView.Addons);
             pnlViewFonts.Visible = (view == AppView.Fonts);
             pnlViewMacros.Visible = (view == AppView.Macros);
+            pnlViewTweaks.Visible = (view == AppView.Tweaks);
             pnlViewIcons.Visible = (view == AppView.Icons);
             pnlViewClicker.Visible = (view == AppView.Clicker);
 
@@ -458,7 +648,16 @@ namespace WowAddonCleanerSuite
             }
             else if (activeView == AppView.Fonts)
             {
-                EnsureFontsInitializedAsync();
+                if (activeFontSubTab == 0) EnsureFontsInitializedAsync();
+                else EnsureClientFontsInitializedAsync();
+            }
+            else if (activeView == AppView.Macros)
+            {
+                EnsureMacrosInitializedAsync();
+            }
+            else if (activeView == AppView.Tweaks)
+            {
+                EnsureTweaksInitializedAsync();
             }
             else if (activeView == AppView.Icons)
             {
@@ -470,7 +669,7 @@ namespace WowAddonCleanerSuite
             }
         }
 
-        // ==================== HOME HUB ====================
+        // ==================== HOME HUB (3x2 = 6 CARDS) ====================
         private void BuildHomeView()
         {
             var lblHero = new Label
@@ -499,73 +698,77 @@ namespace WowAddonCleanerSuite
 
             int gapX = S(20);
             int gapY = S(18);
-            int topCardW = S(328); // 3 * 328 + 2 * 20 = 1024 = innerW
-            int botCardW = S(502); // 2 * 502 + 20 = 1024 = innerW
+            int cardW = S(328); // 3 * 328 + 2 * 20 = 1024 = innerW
             int cardH = S(222);
             int startX = pad;
             int row1Y = S(98);
             int row2Y = row1Y + cardH + gapY;
 
-            // Row 1 (3 cards): Addon Cleaner, Cyrillic Fixer, Macro Calculator
-            Panel c1 = CreateLauncherCard(
-                startX, row1Y, topCardW, cardH,
+            // Row 1
+            pnlHome.Controls.Add(CreateLauncherCard(
+                startX, row1Y, cardW, cardH,
                 WowPalette.HordeCrimson, WowIconKind.AddonsShield,
                 "АДДОНЫ", "Очистка аддонов",
                 "Поиск дублей (-main), конфликтов по хукам и /командам, схожих функций и лишних локалей.",
                 "• Бэкап и откат в 1 клик",
                 "Открыть очистку →", WowButtonStyle.HordeCrimson,
                 delegate { NavigateTo(AppView.Addons, true); },
-                null);
-            pnlHome.Controls.Add(c1);
+                null));
 
-            Panel c2 = CreateLauncherCard(
-                startX + topCardW + gapX, row1Y, topCardW, cardH,
+            pnlHome.Controls.Add(CreateLauncherCard(
+                startX + cardW + gapX, row1Y, cardW, cardH,
                 WowPalette.ArcaneViolet, WowIconKind.CyrillicRune,
-                "ШРИФТЫ • □□□", "Фикс кириллицы",
-                "Находит шрифты без русских букв (cmap) и ссылки FRIZQT__/MORPHEUS во всех аддонах.",
+                "ШРИФТЫ • □□□", "Шрифты и кириллица",
+                "Убирает квадратики в аддонах и позволяет поставить единый шрифт для всего клиента с превью.",
                 "• ARIALN и точечный откат",
-                "Открыть фикс шрифтов →", WowButtonStyle.Arcane,
+                "Открыть шрифты →", WowButtonStyle.Arcane,
                 delegate { NavigateTo(AppView.Fonts, true); },
-                null);
-            pnlHome.Controls.Add(c2);
+                null));
 
-            Panel c3 = CreateLauncherCard(
-                startX + (topCardW + gapX) * 2, row1Y, topCardW, cardH,
+            pnlHome.Controls.Add(CreateLauncherCard(
+                startX + (cardW + gapX) * 2, row1Y, cardW, cardH,
                 WowPalette.AmberGold, WowIconKind.MacroScroll,
-                "МАКРОСЫ", "Калькулятор макросов",
-                "Генератор под @mouseover, [mod:shift] (разные уровни) и комбо маусовер+мод для хилов.",
-                "• Примеры + копирование",
+                "9 КЛАССОВ • ХИЛ/ДД", "Калькулятор макросов",
+                "Маусовер, [mod:shift] уровни, пресеты 9 классов, разбор сценариев и запись прямо в игру.",
+                "• Автосохранение в WoW",
                 "Открыть калькулятор →", WowButtonStyle.AmberGold,
                 delegate { NavigateTo(AppView.Macros, true); },
-                null);
-            pnlHome.Controls.Add(c3);
+                null));
 
-            // Row 2 (2 cards): HD Icons, Background Enter Clicker
-            Panel c4 = CreateLauncherCard(
-                startX, row2Y, botCardW, cardH,
+            // Row 2
+            pnlHome.Controls.Add(CreateLauncherCard(
+                startX, row2Y, cardW, cardH,
+                WowPalette.CopperFlame, WowIconKind.TweaksGear,
+                "ПРОИЗВОДИТЕЛЬНОСТЬ", "FPS, CVar и Бэкап WTF",
+                "Твики Config.wtf (FPS/фон/очередь заклинаний), чистка Cache/Logs/сирот и ZIP-бэкап WTF.",
+                "• Откат и снапшоты в ZIP",
+                "Открыть твикер →", WowButtonStyle.Copper,
+                delegate { NavigateTo(AppView.Tweaks, true); },
+                null));
+
+            pnlHome.Controls.Add(CreateLauncherCard(
+                startX + cardW + gapX, row2Y, cardW, cardH,
                 WowPalette.SapphireTeal, WowIconKind.HdCrystal,
                 "ГРАФИКА 256×256", "HD-иконки Forever",
-                "Скачивает и устанавливает чёткие иконки 256×256 вместо стандартных 64×64 из официального релиза forever-icons.",
-                "• Чёрная или оригинальная рамка  • Автонастройка Config.wtf",
-                "Открыть установщик иконок →", WowButtonStyle.Teal,
+                "Скачивает и ставит чёткие 256×256 иконки forever-icons (чёрная или рамка Blizzard) без правки аддонов.",
+                "• Настройка текстур Config.wtf",
+                "Открыть установщик →", WowButtonStyle.Teal,
                 delegate { NavigateTo(AppView.Icons, true); },
-                null);
-            pnlHome.Controls.Add(c4);
+                null));
 
-            Panel c5 = CreateLauncherCard(
-                startX + botCardW + gapX, row2Y, botCardW, cardH,
+            pnlHome.Controls.Add(CreateLauncherCard(
+                startX + (cardW + gapX) * 2, row2Y, cardW, cardH,
                 WowPalette.FelEmerald, WowIconKind.ClickerKey,
                 "АВТОМАТИЗАЦИЯ", "Фоновый Enter-кликер",
-                "Отправляет Enter прямо в окно WoW через PostMessageW — работает в фоне (Alt-Tab), не мешая браузеру и другим окнам.",
-                "Остановлен  •  Горячая клавиша: F8",
+                "Отправляет Enter в окно WoW через PostMessageW в фоне (Alt-Tab) + сворачивание в трей.",
+                "Остановлен  •  Клавиша: F8",
                 "Открыть кликер →", WowButtonStyle.Emerald,
                 delegate { NavigateTo(AppView.Clicker, true); },
-                delegate(Label metaLbl) { lblHomeClickerState = metaLbl; });
-            pnlHome.Controls.Add(c5);
+                delegate(Label metaLbl) { lblHomeClickerState = metaLbl; }));
 
             var lblHomeFoot = new Label
             {
-                Text = string.Format("Гильдия <Близкие Тралла>   •   v{0}   •   Мгновенный запуск   •   Резервное копирование перед любыми правками", AppUpdater.CurrentVersion),
+                Text = string.Format("Гильдия <Близкие Тралла>   •   v{0}   •   Мгновенный запуск   •   Автоматическое резервное копирование", AppUpdater.CurrentVersion),
                 Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
                 ForeColor = WowPalette.GoldMuted,
                 BackColor = Color.Transparent,
@@ -598,9 +801,8 @@ namespace WowAddonCleanerSuite
                 Cursor = Cursors.Hand
             };
 
-            bool compact = (w <= S(360));
-            int slotPx = compact ? S(46) : S(54);
-            int padCard = compact ? S(14) : S(18);
+            int slotPx = S(46);
+            int padCard = S(14);
 
             var slotRect = new Rectangle(padCard, S(16), slotPx, slotPx);
             card.Paint += delegate(object s, PaintEventArgs e)
@@ -626,7 +828,7 @@ namespace WowAddonCleanerSuite
             var lblTitle = new Label
             {
                 Text = title,
-                Font = new Font("Georgia", compact ? 10.6f : 12.2f, FontStyle.Bold),
+                Font = new Font("Georgia", 10.6f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
                 Location = new Point(textX, S(34)),
@@ -638,7 +840,7 @@ namespace WowAddonCleanerSuite
             var lblDesc = new Label
             {
                 Text = description,
-                Font = new Font("Segoe UI", compact ? 8.7f : 9f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.7f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 Location = new Point(padCard, S(76)),
@@ -650,7 +852,7 @@ namespace WowAddonCleanerSuite
             var lblMeta = new Label
             {
                 Text = metaLine,
-                Font = new Font("Segoe UI", compact ? 8.5f : 8.8f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(padCard, S(134)),
@@ -661,27 +863,19 @@ namespace WowAddonCleanerSuite
             if (captureMetaLabel != null) captureMetaLabel(lblMeta);
 
             WowButton btn = CreateButton(buttonText, padCard, h - S(52), w - padCard * 2, S(36), buttonStyle);
-            btn.Font = new Font("Segoe UI", compact ? 9.2f : 9.6f, FontStyle.Bold);
+            btn.Font = new Font("Segoe UI", 9.2f, FontStyle.Bold);
             btn.Click += delegate { onOpen(); };
             card.Controls.Add(btn);
 
             EventHandler enterH = delegate
             {
-                if (!card.IsHovered)
-                {
-                    card.IsHovered = true;
-                    card.Invalidate();
-                }
+                if (!card.IsHovered) { card.IsHovered = true; card.Invalidate(); }
             };
             EventHandler leaveH = delegate
             {
                 Point pt = card.PointToClient(Cursor.Position);
                 if (card.ClientRectangle.Contains(pt)) return;
-                if (card.IsHovered)
-                {
-                    card.IsHovered = false;
-                    card.Invalidate();
-                }
+                if (card.IsHovered) { card.IsHovered = false; card.Invalidate(); }
             };
             EventHandler clickH = delegate { onOpen(); };
 
@@ -906,10 +1100,7 @@ namespace WowAddonCleanerSuite
             try
             {
                 cmbClients.Items.Clear();
-                for (int i = 0; i < detected.Count; i++)
-                {
-                    cmbClients.Items.Add(detected[i]);
-                }
+                for (int i = 0; i < detected.Count; i++) cmbClients.Items.Add(detected[i]);
 
                 string normInit = !string.IsNullOrEmpty(initialAddOnsArg)
                     ? AnalyzerEngine.NormalizeAddOnsDir(initialAddOnsArg)
@@ -1001,7 +1192,6 @@ namespace WowAddonCleanerSuite
             lblAoSummary.Text = "Сканирование аддонов...";
 
             long lastUiTick = 0;
-
             List<AddonInfo> scannedAddons = null;
             List<ConflictGroup> scannedGroups = null;
             Exception scanErr = null;
@@ -1040,10 +1230,7 @@ namespace WowAddonCleanerSuite
                         scannedGroups = AnalyzerEngine.AnalyzeConflicts(scannedAddons);
                     }
                 }
-                catch (Exception ex)
-                {
-                    scanErr = ex;
-                }
+                catch (Exception ex) { scanErr = ex; }
             });
 
             if (this.IsDisposed || mySeq != addonsScanSeq) return;
@@ -1066,10 +1253,7 @@ namespace WowAddonCleanerSuite
 
             lstGroups.BeginUpdate();
             lstGroups.Items.Clear();
-            for (int i = 0; i < allGroups.Count; i++)
-            {
-                lstGroups.Items.Add(allGroups[i]);
-            }
+            for (int i = 0; i < allGroups.Count; i++) lstGroups.Items.Add(allGroups[i]);
             lstGroups.EndUpdate();
 
             if (allGroups.Count > 0)
@@ -1164,22 +1348,16 @@ namespace WowAddonCleanerSuite
         {
             pnlCards.SuspendLayout();
             pnlCards.Controls.Clear();
-            if (selectedGroup == null)
-            {
-                pnlCards.ResumeLayout();
-                return;
-            }
+            if (selectedGroup == null) { pnlCards.ResumeLayout(); return; }
 
             int cardW = pnlCards.ClientSize.Width - S(22);
             int curY = S(4);
-
             for (int i = 0; i < selectedGroup.Members.Count; i++)
             {
                 Panel card = BuildAddonCard(selectedGroup.Members[i], cardW, curY);
                 pnlCards.Controls.Add(card);
                 curY += card.Height + S(10);
             }
-
             pnlCards.ResumeLayout();
         }
 
@@ -1225,7 +1403,7 @@ namespace WowAddonCleanerSuite
                 : ((addon.Version.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? addon.Version : ("v" + addon.Version)) + "  |  ");
             string childStr = addon.ChildModules.Count > 0 ? string.Format("  |  +{0} подмод.", addon.ChildModules.Count) : string.Empty;
 
-            var lblName = new Label
+            card.Controls.Add(new Label
             {
                 Text = string.Format("{0}  ({1})", addon.FolderName, addon.Title),
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold),
@@ -1233,8 +1411,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(122), S(10)),
                 Size = new Size(width - S(308), S(24))
-            };
-            card.Controls.Add(lblName);
+            });
 
             WowButton btnKeepOnly = CreateButton("Оставить только этот", width - S(178), S(8), S(164), S(28), WowButtonStyle.Teal);
             btnKeepOnly.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
@@ -1252,7 +1429,7 @@ namespace WowAddonCleanerSuite
             };
             card.Controls.Add(btnKeepOnly);
 
-            var lblMeta = new Label
+            card.Controls.Add(new Label
             {
                 Text = string.Format("{0}{1}  |  Lua: {2}{3}", verStr, sizeStr, addon.LuaFileCount, childStr),
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
@@ -1260,10 +1437,9 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(14), S(40)),
                 Size = new Size(width - S(28), S(20))
-            };
-            card.Controls.Add(lblMeta);
+            });
 
-            var lblNotes = new Label
+            card.Controls.Add(new Label
             {
                 Text = !string.IsNullOrEmpty(addon.Notes) ? addon.Notes : "(В .toc нет описания)",
                 Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
@@ -1271,8 +1447,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(14), S(62)),
                 Size = new Size(width - S(28), S(36))
-            };
-            card.Controls.Add(lblNotes);
+            });
 
             var techParts = new List<string>();
             if (addon.MissingDeps.Count > 0) techParts.Add("Нет зависимостей: " + string.Join(", ", addon.MissingDeps.ToArray()));
@@ -1286,7 +1461,7 @@ namespace WowAddonCleanerSuite
                 techParts.Add("Модули: " + string.Join(", ", childNames) + more);
             }
 
-            var lblTech = new Label
+            card.Controls.Add(new Label
             {
                 Text = techParts.Count > 0 ? string.Join("  |  ", techParts.ToArray()) : "Отдельные хуки/команды не найдены",
                 Font = new Font("Segoe UI", 8.3f, FontStyle.Regular),
@@ -1294,8 +1469,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(14), S(102)),
                 Size = new Size(width - S(28), S(36))
-            };
-            card.Controls.Add(lblTech);
+            });
 
             return card;
         }
@@ -1359,17 +1533,13 @@ namespace WowAddonCleanerSuite
             string previewList = string.Join(", ", allTargets.Take(12).Select(a => a.FolderName).ToArray());
             if (allTargets.Count > 12) previewList += string.Format(" ... и ещё {0}", allTargets.Count - 12);
 
-            string actionVerb = useBackup
-                ? "Перенести в резервную копию (_AddOnsBackup)"
-                : "БЕЗВОЗВРАТНО УДАЛИТЬ";
-
+            string actionVerb = useBackup ? "Перенести в резервную копию (_AddOnsBackup)" : "БЕЗВОЗВРАТНО УДАЛИТЬ";
             DialogResult confirm = MessageBox.Show(this,
                 string.Format("{0} следующие аддоны ({1} папок с учётом подмодулей, {2:F1} МБ)?\n\n{3}",
                     actionVerb, allTargets.Count, mb, previewList),
                 "Подтверждение очистки",
                 MessageBoxButtons.YesNo,
                 useBackup ? MessageBoxIcon.Question : MessageBoxIcon.Warning);
-
             if (confirm != DialogResult.Yes) return;
 
             try
@@ -1400,29 +1570,72 @@ namespace WowAddonCleanerSuite
                 MessageBox.Show(this, "Сначала выберите папку AddOns.", "Нет папки", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-
             List<BackupBatch> batches = BackupManager.ListBackups(currentAddOnsDir);
             if (batches.Count == 0)
             {
                 MessageBox.Show(this, "Резервных копий (_AddOnsBackup_*) пока не найдено.", "Бэкапов нет", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-
             using (var dlg = new RestoreDialog(currentAddOnsDir, batches, dpiScale))
             {
-                if (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    await ScanCurrentDirectoryAsync();
-                }
+                if (dlg.ShowDialog(this) == DialogResult.OK) await ScanCurrentDirectoryAsync();
             }
         }
 
-        // ==================== VIEW 2: FONT & CYRILLIC FIXER ====================
+        // ==================== VIEW 2: FONTS & CYRILLIC (2 SUBTABS) ====================
         private void BuildFontsView()
         {
-            int y = S(14);
+            btnSubFontAddons = CreateButton("1. Фикс квадратиков в аддонах (□□□)", pad, S(12), S(350), S(34), WowButtonStyle.Arcane);
+            btnSubFontAddons.Font = new Font("Segoe UI", 9.3f, FontStyle.Bold);
+            btnSubFontAddons.Click += delegate { SwitchFontSubTab(0, true); };
+            pnlViewFonts.Controls.Add(btnSubFontAddons);
 
-            var lblClient = new Label
+            btnSubFontGlobal = CreateButton("2. Глобальный шрифт клиента (Fonts\\)", pad + S(360), S(12), S(350), S(34), WowButtonStyle.DarkIron);
+            btnSubFontGlobal.Font = new Font("Segoe UI", 9.3f, FontStyle.Bold);
+            btnSubFontGlobal.Click += delegate { SwitchFontSubTab(1, true); };
+            pnlViewFonts.Controls.Add(btnSubFontGlobal);
+
+            pnlFontsAddonsSub = new Panel
+            {
+                BackColor = ColBg,
+                Location = new Point(0, S(54)),
+                Size = new Size(totalW, bodyH - S(54))
+            };
+            pnlViewFonts.Controls.Add(pnlFontsAddonsSub);
+
+            pnlFontsGlobalSub = new Panel
+            {
+                BackColor = ColBg,
+                Location = new Point(0, S(54)),
+                Size = new Size(totalW, bodyH - S(54)),
+                Visible = false
+            };
+            pnlViewFonts.Controls.Add(pnlFontsGlobalSub);
+
+            BuildFontsAddonsSubView();
+            BuildFontsGlobalSubView();
+        }
+
+        private void SwitchFontSubTab(int subTab, bool triggerInit)
+        {
+            activeFontSubTab = (subTab == 1) ? 1 : 0;
+            pnlFontsAddonsSub.Visible = (activeFontSubTab == 0);
+            pnlFontsGlobalSub.Visible = (activeFontSubTab == 1);
+            btnSubFontAddons.ButtonStyle = (activeFontSubTab == 0) ? WowButtonStyle.Arcane : WowButtonStyle.DarkIron;
+            btnSubFontGlobal.ButtonStyle = (activeFontSubTab == 1) ? WowButtonStyle.Arcane : WowButtonStyle.DarkIron;
+
+            if (triggerInit && activeView == AppView.Fonts)
+            {
+                if (activeFontSubTab == 0) EnsureFontsInitializedAsync();
+                else EnsureClientFontsInitializedAsync();
+            }
+        }
+
+        private void BuildFontsAddonsSubView()
+        {
+            int y = S(4);
+
+            pnlFontsAddonsSub.Controls.Add(new Label
             {
                 Text = "Папка AddOns:",
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
@@ -1430,8 +1643,7 @@ namespace WowAddonCleanerSuite
                 TextAlign = ContentAlignment.MiddleLeft,
                 Location = new Point(pad, y + S(2)),
                 Size = new Size(S(118), S(28))
-            };
-            pnlViewFonts.Controls.Add(lblClient);
+            });
 
             cmbFontClients = new ComboBox
             {
@@ -1452,16 +1664,16 @@ namespace WowAddonCleanerSuite
                     await ScanFontsDirectoryAsync();
                 }
             };
-            pnlViewFonts.Controls.Add(cmbFontClients);
+            pnlFontsAddonsSub.Controls.Add(cmbFontClients);
 
             btnFontBrowse = CreateButton("Обзор...", pad + innerW - S(236), y, S(108), S(32), WowButtonStyle.DarkIron);
             btnFontBrowse.Click += BtnFontBrowse_Click;
-            pnlViewFonts.Controls.Add(btnFontBrowse);
+            pnlFontsAddonsSub.Controls.Add(btnFontBrowse);
 
             btnFontScan = CreateButton("Сканировать", pad + innerW - S(120), y, S(120), S(32), WowButtonStyle.Teal);
             btnFontScan.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             btnFontScan.Click += async delegate { await ScanFontsDirectoryAsync(); };
-            pnlViewFonts.Controls.Add(btnFontScan);
+            pnlFontsAddonsSub.Controls.Add(btnFontScan);
             y += S(38);
 
             lblFontSummary = new Label
@@ -1472,21 +1684,21 @@ namespace WowAddonCleanerSuite
                 Location = new Point(pad, y),
                 Size = new Size(innerW, S(24))
             };
-            pnlViewFonts.Controls.Add(lblFontSummary);
+            pnlFontsAddonsSub.Controls.Add(lblFontSummary);
             y += S(28);
 
             int leftW = S(614);
             int rightX = pad + leftW + S(16);
             int rightW = innerW - leftW - S(16);
-            int splitH = S(478);
+            int splitH = S(448);
 
             btnFontSelectAll = CreateButton("Отметить все", pad, y, S(132), S(28), WowButtonStyle.DarkIron);
             btnFontSelectAll.Click += delegate { SetAllFontChecks(true); };
-            pnlViewFonts.Controls.Add(btnFontSelectAll);
+            pnlFontsAddonsSub.Controls.Add(btnFontSelectAll);
 
             btnFontSelectNone = CreateButton("Снять все", pad + S(140), y, S(116), S(28), WowButtonStyle.DarkIron);
             btnFontSelectNone.Click += delegate { SetAllFontChecks(false); };
-            pnlViewFonts.Controls.Add(btnFontSelectNone);
+            pnlFontsAddonsSub.Controls.Add(btnFontSelectNone);
 
             lblFontSelectedCount = new Label
             {
@@ -1497,7 +1709,7 @@ namespace WowAddonCleanerSuite
                 Location = new Point(pad + S(264), y),
                 Size = new Size(leftW - S(264), S(28))
             };
-            pnlViewFonts.Controls.Add(lblFontSelectedCount);
+            pnlFontsAddonsSub.Controls.Add(lblFontSelectedCount);
 
             clbFontAddons = new CheckedListBox
             {
@@ -1506,7 +1718,7 @@ namespace WowAddonCleanerSuite
                 BorderStyle = BorderStyle.FixedSingle,
                 CheckOnClick = true,
                 Location = new Point(pad, y + S(34)),
-                Size = new Size(leftW, S(296))
+                Size = new Size(leftW, S(268))
             };
             clbFontAddons.SelectedIndexChanged += delegate { UpdateFontDetailsBox(); };
             clbFontAddons.ItemCheck += delegate(object s, ItemCheckEventArgs e)
@@ -1518,18 +1730,17 @@ namespace WowAddonCleanerSuite
                     this.BeginInvoke((Action)delegate { RefreshFontActionState(); });
                 }
             };
-            pnlViewFonts.Controls.Add(clbFontAddons);
+            pnlFontsAddonsSub.Controls.Add(clbFontAddons);
             Win32.EnableDarkScrollBar(clbFontAddons.Handle);
 
-            var lblDetCap = new Label
+            pnlFontsAddonsSub.Controls.Add(new Label
             {
                 Text = "Детали выбранного аддона (найденные файлы и пути):",
                 Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
                 ForeColor = ColMuted,
-                Location = new Point(pad, y + S(336)),
+                Location = new Point(pad, y + S(308)),
                 Size = new Size(leftW, S(20))
-            };
-            pnlViewFonts.Controls.Add(lblDetCap);
+            });
 
             txtFontDetails = new TextBox
             {
@@ -1540,16 +1751,16 @@ namespace WowAddonCleanerSuite
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Consolas", 8.8f, FontStyle.Regular),
-                Location = new Point(pad, y + S(358)),
-                Size = new Size(leftW, splitH - S(358))
+                Location = new Point(pad, y + S(330)),
+                Size = new Size(leftW, splitH - S(330))
             };
-            pnlViewFonts.Controls.Add(txtFontDetails);
+            pnlFontsAddonsSub.Controls.Add(txtFontDetails);
 
             WowPanel pnlFontOpts = CreateCard(rightX, y, rightW, splitH, true, WowPalette.ArcaneViolet);
             int rw = rightW - S(32);
-            int ry = S(16);
+            int ry = S(14);
 
-            var lblOptHead = new Label
+            pnlFontOpts.Controls.Add(new Label
             {
                 Text = "Параметры исправления",
                 Font = new Font("Georgia", 11.2f, FontStyle.Bold),
@@ -1557,21 +1768,19 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
                 Size = new Size(rw, S(26))
-            };
-            pnlFontOpts.Controls.Add(lblOptHead);
-            ry += S(34);
+            });
+            ry += S(32);
 
-            var lblTargetCap = new Label
+            pnlFontOpts.Controls.Add(new Label
             {
                 Text = "Шрифт замены (кириллица):",
-                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 9.1f, FontStyle.Bold),
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
                 Size = new Size(rw, S(22))
-            };
-            pnlFontOpts.Controls.Add(lblTargetCap);
-            ry += S(26);
+            });
+            ry += S(24);
 
             cmbFontTarget = new ComboBox
             {
@@ -1586,7 +1795,7 @@ namespace WowAddonCleanerSuite
             cmbFontTarget.Items.Add("Узкий шрифт (ARIALN.TTF — от спейсинга)");
             cmbFontTarget.SelectedIndex = 0;
             pnlFontOpts.Controls.Add(cmbFontTarget);
-            ry += S(40);
+            ry += S(38);
 
             chkFontPatchCode = new CheckBox
             {
@@ -1598,7 +1807,7 @@ namespace WowAddonCleanerSuite
                 Size = new Size(rw, S(24))
             };
             pnlFontOpts.Controls.Add(chkFontPatchCode);
-            ry += S(28);
+            ry += S(26);
 
             chkFontReplaceTtf = new CheckBox
             {
@@ -1607,48 +1816,439 @@ namespace WowAddonCleanerSuite
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
-                Size = new Size(rw, S(26))
+                Size = new Size(rw, S(24))
             };
             pnlFontOpts.Controls.Add(chkFontReplaceTtf);
-            ry += S(34);
+            ry += S(32);
 
-            var lblExplain = new Label
+            pnlFontOpts.Controls.Add(new Label
             {
-                Text = "Почему появляются квадратики □□□:\n" +
-                       "Аддон использует шрифт без русских букв (FRIZQT__.TTF, MORPHEUS.TTF или встроенный TTF) — клиент рисует пустые рамки.\n\n" +
-                       "Защита от поломки спейсинга:\n" +
-                       "Перед правкой все оригиналы сохраняются в Interface\\_FontFixBackup_*. Если в одном аддоне разъехался текст, его можно откатить точечно одной кнопкой!",
-                Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
+                Text = "Почему появляются квадратики □□□:\nАддон использует латинский шрифт (FRIZQT__.TTF, MORPHEUS.TTF или TTF без русских букв).\n\nЕсли в одном аддоне поплыл спейсинг — откатите его отдельно кнопкой ниже!",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
-                Size = new Size(rw, S(186))
-            };
-            pnlFontOpts.Controls.Add(lblExplain);
+                Size = new Size(rw, splitH - ry - S(104))
+            });
 
-            btnFontApply = CreateButton("Пофиксить выбранные", S(16), splitH - S(102), rw, S(40), WowButtonStyle.Emerald);
+            btnFontApply = CreateButton("Пофиксить выбранные", S(16), splitH - S(98), rw, S(38), WowButtonStyle.Emerald);
             btnFontApply.Font = new Font("Segoe UI", 9.8f, FontStyle.Bold);
             btnFontApply.Enabled = false;
             btnFontApply.Click += BtnFontApply_Click;
             pnlFontOpts.Controls.Add(btnFontApply);
 
-            btnFontRollback = CreateButton("Откатить фикс (выбрать аддоны)...", S(16), splitH - S(52), rw, S(36), WowButtonStyle.DarkIron);
+            btnFontRollback = CreateButton("Откатить фикс (выбрать аддоны)...", S(16), splitH - S(50), rw, S(34), WowButtonStyle.DarkIron);
             btnFontRollback.Click += BtnFontRollback_Click;
             pnlFontOpts.Controls.Add(btnFontRollback);
 
-            pnlViewFonts.Controls.Add(pnlFontOpts);
+            pnlFontsAddonsSub.Controls.Add(pnlFontOpts);
 
             lblFontBottom = new Label
             {
                 Text = "После фикса или отката в запущенной игре достаточно прописать /reload в чате.",
                 Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
                 ForeColor = ColMuted,
-                Location = new Point(pad, y + splitH + S(10)),
+                Location = new Point(pad, y + splitH + S(8)),
                 Size = new Size(innerW, S(22))
             };
-            pnlViewFonts.Controls.Add(lblFontBottom);
+            pnlFontsAddonsSub.Controls.Add(lblFontBottom);
         }
 
+        private void BuildFontsGlobalSubView()
+        {
+            int y = S(4);
+
+            pnlFontsGlobalSub.Controls.Add(new Label
+            {
+                Text = "Клиент WoW:",
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                ForeColor = ColGold,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(pad, y + S(2)),
+                Size = new Size(S(108), S(28))
+            });
+
+            txtGlobalFontWowDir = new TextBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(pad + S(112), y + S(2)),
+                Size = new Size(innerW - S(358), S(28))
+            };
+            pnlFontsGlobalSub.Controls.Add(txtGlobalFontWowDir);
+
+            WowButton btnGfBrowse = CreateButton("Обзор...", pad + innerW - S(236), y, S(108), S(32), WowButtonStyle.DarkIron);
+            btnGfBrowse.Click += delegate
+            {
+                using (var dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "Выберите папку игры WoW (_forever_)";
+                    dlg.ShowNewFolderButton = false;
+                    if (Directory.Exists(txtGlobalFontWowDir.Text)) dlg.SelectedPath = txtGlobalFontWowDir.Text;
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        string norm = IconsCore.NormalizeWowDir(dlg.SelectedPath);
+                        txtGlobalFontWowDir.Text = !string.IsNullOrEmpty(norm) ? norm : dlg.SelectedPath;
+                        RefreshClientFontsListAsync();
+                    }
+                }
+            };
+            pnlFontsGlobalSub.Controls.Add(btnGfBrowse);
+
+            WowButton btnGfRefresh = CreateButton("Обновить", pad + innerW - S(120), y, S(120), S(32), WowButtonStyle.Teal);
+            btnGfRefresh.Click += delegate { RefreshClientFontsListAsync(); };
+            pnlFontsGlobalSub.Controls.Add(btnGfRefresh);
+            y += S(38);
+
+            lblGlobalFontStatus = new Label
+            {
+                Text = "Проверка шрифтов в папке Fonts\\...",
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                Location = new Point(pad, y),
+                Size = new Size(innerW, S(24))
+            };
+            pnlFontsGlobalSub.Controls.Add(lblGlobalFontStatus);
+            y += S(28);
+
+            int leftW = S(448);
+            int rightX = pad + leftW + S(16);
+            int rightW = innerW - leftW - S(16);
+            int cardH = S(448);
+
+            // Left Card: Font Picker
+            WowPanel pnlPick = CreateCard(pad, y, leftW, cardH, true, WowPalette.ArcaneViolet);
+            pnlPick.Controls.Add(new Label
+            {
+                Text = "Шрифты с поддержкой кириллицы:",
+                Font = new Font("Georgia", 10.6f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(14), S(12)),
+                Size = new Size(leftW - S(28), S(26))
+            });
+
+            lstGlobalFonts = new ListBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                ItemHeight = S(24),
+                Location = new Point(S(14), S(44)),
+                Size = new Size(leftW - S(28), S(340)),
+                IntegralHeight = false
+            };
+            lstGlobalFonts.SelectedIndexChanged += delegate
+            {
+                customFontOverridePath = null;
+                int idx = lstGlobalFonts.SelectedIndex;
+                if (idx >= 0 && idx < globalFontOptions.Count)
+                {
+                    LoadPreviewFont(globalFontOptions[idx].FilePath);
+                }
+            };
+            pnlPick.Controls.Add(lstGlobalFonts);
+            Win32.EnableDarkScrollBar(lstGlobalFonts.Handle);
+
+            WowButton btnBrowseTtf = CreateButton("Выбрать свой .ttf файл с диска...", S(14), cardH - S(50), leftW - S(28), S(36), WowButtonStyle.DarkIron);
+            btnBrowseTtf.Click += delegate
+            {
+                using (var ofd = new OpenFileDialog())
+                {
+                    ofd.Filter = "TrueType шрифты (*.ttf)|*.ttf";
+                    ofd.Title = "Выберите .ttf шрифт с кириллицей";
+                    if (ofd.ShowDialog(this) == DialogResult.OK)
+                    {
+                        TtfGlyphStatus st = FontFixEngine.InspectFontFile(ofd.FileName);
+                        if (st != TtfGlyphStatus.SupportsCyrillic)
+                        {
+                            MessageBox.Show(this,
+                                "В этом файле шрифта нет полной поддержки кириллицы — в игре будут квадратики.",
+                                "Шрифт не подходит", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+                        customFontOverridePath = ofd.FileName;
+                        LoadPreviewFont(customFontOverridePath);
+                        lblGlobalFontBottom.ForeColor = ColGold;
+                        lblGlobalFontBottom.Text = "Выбран свой файл: " + customFontOverridePath;
+                    }
+                }
+            };
+            pnlPick.Controls.Add(btnBrowseTtf);
+            pnlFontsGlobalSub.Controls.Add(pnlPick);
+
+            // Right Card: Live GDI+ Preview & Actions
+            WowPanel pnlRight = CreateCard(rightX, y, rightW, cardH, true, WowPalette.GoldBright);
+            int rw = rightW - S(32);
+
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Живой предпросмотр шрифта",
+                Font = new Font("Georgia", 11f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), S(12)),
+                Size = new Size(rw, S(26))
+            });
+
+            pnlFontPreview = new WowPanel
+            {
+                TopColor = Color.FromArgb(14, 12, 11),
+                BottomColor = Color.FromArgb(20, 17, 15),
+                UseCardFrame = true,
+                DrawCornerOrnaments = false,
+                DpiScale = dpiScale,
+                Location = new Point(S(16), S(44)),
+                Size = new Size(rw, S(214))
+            };
+            pnlFontPreview.Paint += PnlFontPreview_Paint;
+            pnlRight.Controls.Add(pnlFontPreview);
+
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Что делает кнопка «Применить ко всему клиенту»:\n" +
+                       "Копирует выбранный кириллический шрифт в Fonts\\ как FRIZQT___CYR.TTF, ARIALN.TTF, MORPHEUS_CYR.TTF, SKURRI_CYR.TTF и латинские копии (меняя шрифт интерфейса, чата, урона и квестов).\n" +
+                       "Защита клиента: системные файлы *.slug / *.slugo в Fonts\\ НИКОГДА не затрагиваются. Откат — в 1 клик.",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), S(268)),
+                Size = new Size(rw, S(112))
+            });
+
+            int bw = (rw - S(12)) / 2;
+            WowButton btnGlobalApply = CreateButton("Применить ко всему клиенту", S(16), cardH - S(52), bw, S(38), WowButtonStyle.Emerald);
+            btnGlobalApply.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
+            btnGlobalApply.Click += BtnGlobalFontApply_Click;
+            pnlRight.Controls.Add(btnGlobalApply);
+
+            WowButton btnGlobalReset = CreateButton("Вернуть стандарт Blizzard", S(16) + bw + S(12), cardH - S(52), bw, S(38), WowButtonStyle.Danger);
+            btnGlobalReset.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
+            btnGlobalReset.Click += BtnGlobalFontReset_Click;
+            pnlRight.Controls.Add(btnGlobalReset);
+
+            pnlFontsGlobalSub.Controls.Add(pnlRight);
+
+            lblGlobalFontBottom = new Label
+            {
+                Text = "Для применения нового глобального шрифта перезапустите World of Warcraft.",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                Location = new Point(pad, y + cardH + S(8)),
+                Size = new Size(innerW, S(22))
+            };
+            pnlFontsGlobalSub.Controls.Add(lblGlobalFontBottom);
+        }
+
+        private void LoadPreviewFont(string ttfPath)
+        {
+            DisposePreviewFont();
+            if (!string.IsNullOrEmpty(ttfPath) && File.Exists(ttfPath))
+            {
+                try
+                {
+                    byte[] bytes = File.ReadAllBytes(ttfPath);
+                    previewFontMemPtr = Marshal.AllocCoTaskMem(bytes.Length);
+                    Marshal.Copy(bytes, 0, previewFontMemPtr, bytes.Length);
+                    previewFontCollection = new PrivateFontCollection();
+                    previewFontCollection.AddMemoryFont(previewFontMemPtr, bytes.Length);
+                    if (previewFontCollection.Families.Length > 0)
+                    {
+                        previewFontFamily = previewFontCollection.Families[0];
+                    }
+                }
+                catch
+                {
+                    DisposePreviewFont();
+                }
+            }
+            if (pnlFontPreview != null) pnlFontPreview.Invalidate();
+        }
+
+        private void DisposePreviewFont()
+        {
+            previewFontFamily = null;
+            if (previewFontCollection != null)
+            {
+                try { previewFontCollection.Dispose(); } catch { }
+                previewFontCollection = null;
+            }
+            if (previewFontMemPtr != IntPtr.Zero)
+            {
+                try { Marshal.FreeCoTaskMem(previewFontMemPtr); } catch { }
+                previewFontMemPtr = IntPtr.Zero;
+            }
+        }
+
+        private void PnlFontPreview_Paint(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            Rectangle r = pnlFontPreview.ClientRectangle;
+
+            FontFamily fam = previewFontFamily ?? this.Font.FontFamily;
+            FontStyle baseStyle = FontStyle.Regular;
+            try
+            {
+                if (!fam.IsStyleAvailable(FontStyle.Regular))
+                {
+                    baseStyle = fam.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : FontStyle.Italic;
+                }
+            }
+            catch { }
+
+            using (var fHead = new Font(fam, 15.5f, fam.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : baseStyle))
+            using (var fSub = new Font(fam, 10.5f, baseStyle))
+            using (var fDmg = new Font(fam, 13.5f, fam.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold : baseStyle))
+            using (var brGold = new SolidBrush(ColGold))
+            using (var brText = new SolidBrush(ColText))
+            using (var brCrit = new SolidBrush(Color.FromArgb(255, 198, 72)))
+            using (var brGuild = new SolidBrush(Color.FromArgb(98, 224, 128)))
+            {
+                g.DrawString("<Близкие Тралла> — Предпросмотр", fHead, brGold, S(16), S(16));
+                g.DrawString("Аа Бб Вв Гг Дд Ее Ёё Жж Зз Ии Кк Лл Мм Нн Оо Пп Рр Сс Тт Уу Фф Цц Чч Шш Щщ Ээ Юю Яя", fSub, brText,
+                    new RectangleF(S(16), S(52), r.Width - S(32), S(46)));
+                g.DrawString("Цифры боя: 1 482  |  3 268 критический удар!", fDmg, brCrit, S(16), S(112));
+                g.DrawString("[Гильдия][Тралл]: Всем привет, собираемся в рейд в 20:00!", fSub, brGuild,
+                    new RectangleF(S(16), S(152), r.Width - S(32), S(46)));
+            }
+        }
+
+        private async void EnsureClientFontsInitializedAsync()
+        {
+            if (clientFontsInitialized) return;
+            clientFontsInitialized = true;
+
+            lblGlobalFontStatus.ForeColor = ColWarn;
+            lblGlobalFontStatus.Text = "Поиск папки _forever_ и сканирование шрифтов...";
+            string wowDir = await ResolveWowDirAsync();
+            if (this.IsDisposed) return;
+
+            if (!string.IsNullOrEmpty(wowDir)) txtGlobalFontWowDir.Text = wowDir;
+            RefreshClientFontsListAsync();
+        }
+
+        private async void RefreshClientFontsListAsync()
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtGlobalFontWowDir.Text);
+            if (!string.IsNullOrEmpty(wowDir)) cachedWowDir = wowDir;
+
+            lblGlobalFontStatus.ForeColor = ColWarn;
+            lblGlobalFontStatus.Text = "Проверка доступных кириллических .ttf шрифтов...";
+
+            List<CyrillicFontOption> found = null;
+            string statusText = null;
+            await Task.Run(delegate
+            {
+                found = ClientFontManager.DiscoverCyrillicFonts(wowDir);
+                statusText = ClientFontManager.GetStatusText(wowDir);
+            });
+            if (this.IsDisposed) return;
+
+            globalFontOptions = found ?? new List<CyrillicFontOption>();
+            lstGlobalFonts.BeginUpdate();
+            lstGlobalFonts.Items.Clear();
+            for (int i = 0; i < globalFontOptions.Count; i++) lstGlobalFonts.Items.Add(globalFontOptions[i]);
+            lstGlobalFonts.EndUpdate();
+
+            lblGlobalFontStatus.ForeColor = ColGood;
+            lblGlobalFontStatus.Text = statusText;
+
+            if (globalFontOptions.Count > 0)
+            {
+                lstGlobalFonts.SelectedIndex = 0;
+            }
+        }
+
+        private string GetSelectedGlobalFontPath()
+        {
+            if (!string.IsNullOrEmpty(customFontOverridePath) && File.Exists(customFontOverridePath))
+            {
+                return customFontOverridePath;
+            }
+            int idx = lstGlobalFonts.SelectedIndex;
+            if (idx >= 0 && idx < globalFontOptions.Count)
+            {
+                return globalFontOptions[idx].FilePath;
+            }
+            return null;
+        }
+
+        private async void BtnGlobalFontApply_Click(object sender, EventArgs e)
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtGlobalFontWowDir.Text);
+            if (string.IsNullOrEmpty(wowDir) || !Directory.Exists(wowDir))
+            {
+                MessageBox.Show(this, "Сначала укажите папку клиента World of Warcraft (_forever_).", "Папка не выбрана", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            string fontPath = GetSelectedGlobalFontPath();
+            if (string.IsNullOrEmpty(fontPath))
+            {
+                MessageBox.Show(this, "Выберите шрифт из списка слева или укажите свой .ttf файл.", "Шрифт не выбран", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (BackupManager.IsWowRunning())
+            {
+                DialogResult rw = MessageBox.Show(this,
+                    "World of Warcraft сейчас запущен. Чтобы клиент подхватил новый глобальный шрифт, игру потом нужно перезапустить.\nПродолжить установку?",
+                    "Игра запущена", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (rw != DialogResult.Yes) return;
+            }
+
+            try
+            {
+                string backupDir = string.Empty;
+                int copied = await Task.Run(() => ClientFontManager.ApplyGlobalFont(wowDir, fontPath, out backupDir));
+                string st = ClientFontManager.GetStatusText(wowDir);
+                lblGlobalFontStatus.ForeColor = ColGood;
+                lblGlobalFontStatus.Text = st;
+                lblGlobalFontBottom.ForeColor = ColGood;
+                lblGlobalFontBottom.Text = string.Format("Установлено файлов шрифта: {0}. Перезапустите WoW для применения.", copied);
+
+                MessageBox.Show(this,
+                    string.Format("Глобальный шрифт «{0}» установлен (файлов: {1}).\nФайлы *.slug не затронуты.{2}\n\nПерезапустите игру.",
+                        Path.GetFileName(fontPath), copied,
+                        !string.IsNullOrEmpty(backupDir) ? ("\nБэкап прошлых шрифтов:\n" + backupDir) : ""),
+                    "Шрифт установлен", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка установки шрифта:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async void BtnGlobalFontReset_Click(object sender, EventArgs e)
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtGlobalFontWowDir.Text);
+            if (string.IsNullOrEmpty(wowDir) || !Directory.Exists(wowDir))
+            {
+                MessageBox.Show(this, "Укажите папку клиента WoW (_forever_).", "Нет папки", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            DialogResult confirm = MessageBox.Show(this,
+                "Удалить пользовательские .TTF шрифты из папки Fonts\\ и вернуть стандартный шрифт Blizzard?\n(Файлы *.slug / *.slugo останутся нетронутыми.)",
+                "Сброс шрифта клиента", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes) return;
+
+            try
+            {
+                int removed = await Task.Run(() => ClientFontManager.ResetToBlizzardDefault(wowDir));
+                lblGlobalFontStatus.ForeColor = ColGood;
+                lblGlobalFontStatus.Text = ClientFontManager.GetStatusText(wowDir);
+                lblGlobalFontBottom.ForeColor = ColGood;
+                lblGlobalFontBottom.Text = string.Format("Удалено файлов замены: {0}. Перезапустите WoW.", removed);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось сбросить шрифты:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ==================== VIEW 2 SUBTAB 1 HANDLERS ====================
         private async void EnsureFontsInitializedAsync()
         {
             if (fontsInitialized) return;
@@ -1666,10 +2266,7 @@ namespace WowAddonCleanerSuite
             try
             {
                 cmbFontClients.Items.Clear();
-                for (int i = 0; i < detected.Count; i++)
-                {
-                    cmbFontClients.Items.Add(detected[i]);
-                }
+                for (int i = 0; i < detected.Count; i++) cmbFontClients.Items.Add(detected[i]);
 
                 string normInit = !string.IsNullOrEmpty(initialAddOnsArg)
                     ? AnalyzerEngine.NormalizeAddOnsDir(initialAddOnsArg)
@@ -1785,10 +2382,7 @@ namespace WowAddonCleanerSuite
                         }
                     });
                 }
-                catch (Exception ex)
-                {
-                    scanErr = ex;
-                }
+                catch (Exception ex) { scanErr = ex; }
             });
 
             if (this.IsDisposed || mySeq != fontsScanSeq) return;
@@ -1852,20 +2446,14 @@ namespace WowAddonCleanerSuite
         {
             int count = fontReports.Count(r => r.SelectedForFix);
             lblFontSelectedCount.Text = string.Format("Выбрано: {0} из {1}", count, fontReports.Count);
-            btnFontApply.Text = count > 0
-                ? string.Format("Пофиксить выбранные ({0} шт.)", count)
-                : "Пофиксить выбранные";
+            btnFontApply.Text = count > 0 ? string.Format("Пофиксить выбранные ({0} шт.)", count) : "Пофиксить выбранные";
             btnFontApply.Enabled = count > 0 && !fontsScanning && !fontsApplying;
         }
 
         private void UpdateFontDetailsBox()
         {
             int idx = clbFontAddons.SelectedIndex;
-            if (idx < 0 || idx >= fontReports.Count)
-            {
-                txtFontDetails.Text = string.Empty;
-                return;
-            }
+            if (idx < 0 || idx >= fontReports.Count) { txtFontDetails.Text = string.Empty; return; }
 
             AddonFontReport rep = fontReports[idx];
             var lines = new List<string>();
@@ -1934,15 +2522,12 @@ namespace WowAddonCleanerSuite
 
                 if (res.FixedAddonsCount == 0)
                 {
-                    MessageBox.Show(this,
-                        "Не найдено файлов, которые требуется изменить по выбранным опциям.",
-                        "Изменений не требуется", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, "Не найдено файлов, которые требуется изменить по выбранным опциям.", "Изменений не требуется", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
                     lblFontBottom.ForeColor = ColGood;
-                    lblFontBottom.Text = string.Format(
-                        "Готово! Исправлено аддонов: {0} (файлов кода: {1}, TTF: {2}). Бэкап сохранён.",
+                    lblFontBottom.Text = string.Format("Готово! Исправлено аддонов: {0} (файлов кода: {1}, TTF: {2}). Бэкап сохранён.",
                         res.FixedAddonsCount, res.PatchedCodeFilesCount, res.ReplacedTtfFilesCount);
 
                     MessageBox.Show(this,
@@ -2001,12 +2586,12 @@ namespace WowAddonCleanerSuite
             }
         }
 
-        // ==================== VIEW 2B: MACRO CALCULATOR ====================
+        // ==================== VIEW 3: MACRO CALCULATOR + SCENARIOS + SAVE TO WOW ====================
         private void BuildMacrosView()
         {
-            int topY = S(16);
-            int cardH = S(580);
-            int leftW = S(556);
+            int topY = S(14);
+            int cardH = S(586);
+            int leftW = S(548);
             int rightX = pad + leftW + S(16);
             int rightW = innerW - leftW - S(16);
 
@@ -2015,49 +2600,47 @@ namespace WowAddonCleanerSuite
             int lw = leftW - S(32);
             int ly = S(14);
 
-            var lblBuildCap = new Label
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "Конструктор макроса",
-                Font = new Font("Georgia", 12f, FontStyle.Bold),
+                Font = new Font("Georgia", 11.8f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(28))
-            };
-            pnlBuild.Controls.Add(lblBuildCap);
-            ly += S(34);
+                Size = new Size(lw, S(26))
+            });
+            ly += S(32);
 
-            var lblModeCap = new Label
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "Режим срабатывания:",
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(20))
-            };
-            pnlBuild.Controls.Add(lblModeCap);
-            ly += S(24);
+                Size = new Size(lw, S(18))
+            });
+            ly += S(22);
 
             rbMacroMouseover = new RadioButton
             {
                 Text = "Маусовер (@mouseover)",
-                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.9f, FontStyle.Regular),
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(S(162), S(26))
+                Size = new Size(S(160), S(24))
             };
             pnlBuild.Controls.Add(rbMacroMouseover);
 
             rbMacroModifier = new RadioButton
             {
                 Text = "Через мод (Shift/Alt)",
-                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.9f, FontStyle.Regular),
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
-                Location = new Point(S(182), ly),
-                Size = new Size(S(166), S(26))
+                Location = new Point(S(180), ly),
+                Size = new Size(S(162), S(24))
             };
             pnlBuild.Controls.Add(rbMacroModifier);
 
@@ -2065,38 +2648,34 @@ namespace WowAddonCleanerSuite
             {
                 Text = "Маусовер + Мод (хилам)",
                 Checked = true,
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8.9f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
-                Location = new Point(S(350), ly),
-                Size = new Size(S(190), S(26))
+                Location = new Point(S(344), ly),
+                Size = new Size(S(188), S(24))
             };
             pnlBuild.Controls.Add(rbMacroCombo);
-            ly += S(34);
+            ly += S(30);
 
-            // Target & Rank Language row
-            var lblTgtCap = new Label
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "На кого действует (цель):",
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(S(284), S(20))
-            };
-            pnlBuild.Controls.Add(lblTgtCap);
-
-            var lblLocCap = new Label
+                Size = new Size(S(280), S(18))
+            });
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "Язык уровней (рангов):",
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
-                Location = new Point(S(314), ly),
-                Size = new Size(S(226), S(20))
-            };
-            pnlBuild.Controls.Add(lblLocCap);
-            ly += S(22);
+                Location = new Point(S(308), ly),
+                Size = new Size(S(224), S(18))
+            });
+            ly += S(20);
 
             cmbMacroTarget = new ComboBox
             {
@@ -2105,7 +2684,7 @@ namespace WowAddonCleanerSuite
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
                 Location = new Point(S(16), ly),
-                Size = new Size(S(284), S(30))
+                Size = new Size(S(280), S(28))
             };
             cmbMacroTarget.Items.Add("Союзник — хил / бафф (help)");
             cmbMacroTarget.Items.Add("Враг — урон / контроль (harm)");
@@ -2119,59 +2698,54 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(S(314), ly),
-                Size = new Size(S(226), S(30))
+                Location = new Point(S(308), ly),
+                Size = new Size(S(224), S(28))
             };
             cmbMacroLocale.Items.Add("ruRU: (Уровень N)");
             cmbMacroLocale.Items.Add("enUS: (Rank N)");
             cmbMacroLocale.SelectedIndex = 0;
             pnlBuild.Controls.Add(cmbMacroLocale);
-            ly += S(40);
+            ly += S(36);
 
-            // Section 1: Base Spell
-            var lblBaseHead = new Label
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "1. Обычное нажатие (без модификатора):",
-                Font = new Font("Segoe UI", 9.4f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(22))
-            };
-            pnlBuild.Controls.Add(lblBaseHead);
-            ly += S(24);
+                Size = new Size(lw, S(20))
+            });
+            ly += S(22);
 
-            var lblBaseName = new Label
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "Название способности:",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.3f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(S(366), S(18))
-            };
-            pnlBuild.Controls.Add(lblBaseName);
-
-            var lblBaseRank = new Label
+                Size = new Size(S(360), S(18))
+            });
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "Уровень (пусто = макс.):",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.3f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
-                Location = new Point(S(392), ly),
-                Size = new Size(S(148), S(18))
-            };
-            pnlBuild.Controls.Add(lblBaseRank);
-            ly += S(20);
+                Location = new Point(S(386), ly),
+                Size = new Size(S(146), S(18))
+            });
+            ly += S(19);
 
             txtMacroBaseSpell = new TextBox
             {
-                Text = "Вспышка света",
+                Text = "Свет небес",
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
                 Location = new Point(S(16), ly),
-                Size = new Size(S(366), S(28))
+                Size = new Size(S(360), S(26))
             };
             pnlBuild.Controls.Add(txtMacroBaseSpell);
 
@@ -2181,53 +2755,27 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(392), ly),
-                Size = new Size(S(148), S(28))
+                Location = new Point(S(386), ly),
+                Size = new Size(S(146), S(26))
             };
             pnlBuild.Controls.Add(txtMacroBaseRank);
-            ly += S(38);
+            ly += S(34);
 
-            // Section 2: Modifier 1
-            var lblMod1Head = new Label
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "2. С модификатором 1 (другой спелл или уровень):",
-                Font = new Font("Segoe UI", 9.4f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(22))
-            };
-            pnlBuild.Controls.Add(lblMod1Head);
-            ly += S(24);
+                Size = new Size(lw, S(20))
+            });
+            ly += S(22);
 
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "Мод:",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
-                ForeColor = ColMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(98), S(18))
-            });
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "Способность (пусто = та же, но другой ур.):",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
-                ForeColor = ColMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(122), ly),
-                Size = new Size(S(262), S(18))
-            });
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "Уровень:",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
-                ForeColor = ColMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(392), ly),
-                Size = new Size(S(148), S(18))
-            });
-            ly += S(20);
+            pnlBuild.Controls.Add(new Label { Text = "Мод:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(16), ly), Size = new Size(S(94), S(18)) });
+            pnlBuild.Controls.Add(new Label { Text = "Способность (пусто = та же, но другой ур.):", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(118), ly), Size = new Size(S(260), S(18)) });
+            pnlBuild.Controls.Add(new Label { Text = "Уровень:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(386), ly), Size = new Size(S(146), S(18)) });
+            ly += S(19);
 
             cmbMacroMod1Key = new ComboBox
             {
@@ -2236,7 +2784,7 @@ namespace WowAddonCleanerSuite
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
                 Location = new Point(S(16), ly),
-                Size = new Size(S(98), S(28))
+                Size = new Size(S(94), S(28))
             };
             cmbMacroMod1Key.Items.AddRange(new object[] { "Shift", "Alt", "Ctrl" });
             cmbMacroMod1Key.SelectedIndex = 0;
@@ -2244,12 +2792,12 @@ namespace WowAddonCleanerSuite
 
             txtMacroMod1Spell = new TextBox
             {
-                Text = "Свет небес",
+                Text = string.Empty,
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(122), ly),
-                Size = new Size(S(260), S(28))
+                Location = new Point(S(118), ly),
+                Size = new Size(S(258), S(26))
             };
             pnlBuild.Controls.Add(txtMacroMod1Spell);
 
@@ -2259,53 +2807,27 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(392), ly),
-                Size = new Size(S(148), S(28))
+                Location = new Point(S(386), ly),
+                Size = new Size(S(146), S(26))
             };
             pnlBuild.Controls.Add(txtMacroMod1Rank);
-            ly += S(38);
+            ly += S(34);
 
-            // Section 3: Modifier 2 (optional)
-            var lblMod2Head = new Label
+            pnlBuild.Controls.Add(new Label
             {
                 Text = "3. С модификатором 2 (необязательно):",
-                Font = new Font("Segoe UI", 9.4f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
                 ForeColor = WowPalette.GoldMuted,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(22))
-            };
-            pnlBuild.Controls.Add(lblMod2Head);
-            ly += S(24);
+                Size = new Size(lw, S(20))
+            });
+            ly += S(22);
 
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "Мод 2:",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
-                ForeColor = ColMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ly),
-                Size = new Size(S(98), S(18))
-            });
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "Способность:",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
-                ForeColor = ColMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(122), ly),
-                Size = new Size(S(262), S(18))
-            });
-            pnlBuild.Controls.Add(new Label
-            {
-                Text = "Уровень:",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
-                ForeColor = ColMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(392), ly),
-                Size = new Size(S(148), S(18))
-            });
-            ly += S(20);
+            pnlBuild.Controls.Add(new Label { Text = "Мод 2:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(16), ly), Size = new Size(S(94), S(18)) });
+            pnlBuild.Controls.Add(new Label { Text = "Способность:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(118), ly), Size = new Size(S(260), S(18)) });
+            pnlBuild.Controls.Add(new Label { Text = "Уровень:", Font = new Font("Segoe UI", 8.3f), ForeColor = ColMuted, BackColor = Color.Transparent, Location = new Point(S(386), ly), Size = new Size(S(146), S(18)) });
+            ly += S(19);
 
             cmbMacroMod2Key = new ComboBox
             {
@@ -2314,7 +2836,7 @@ namespace WowAddonCleanerSuite
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
                 Location = new Point(S(16), ly),
-                Size = new Size(S(98), S(28))
+                Size = new Size(S(94), S(28))
             };
             cmbMacroMod2Key.Items.AddRange(new object[] { "Нет", "Alt", "Ctrl", "Shift" });
             cmbMacroMod2Key.SelectedIndex = 0;
@@ -2326,8 +2848,8 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(122), ly),
-                Size = new Size(S(260), S(28))
+                Location = new Point(S(118), ly),
+                Size = new Size(S(258), S(26))
             };
             pnlBuild.Controls.Add(txtMacroMod2Spell);
 
@@ -2337,180 +2859,148 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(S(392), ly),
-                Size = new Size(S(148), S(28))
+                Location = new Point(S(386), ly),
+                Size = new Size(S(146), S(26))
             };
             pnlBuild.Controls.Add(txtMacroMod2Rank);
-            ly += S(40);
+            ly += S(34);
 
-            // Checkboxes
             chkMacroTooltip = new CheckBox
             {
-                Text = "#showtooltip — автоматически показывать иконку и тултип способности",
+                Text = "#showtooltip — авто-иконка и описание способности на панели",
                 Checked = true,
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(24))
+                Size = new Size(lw, S(23))
             };
             pnlBuild.Controls.Add(chkMacroTooltip);
-            ly += S(26);
+            ly += S(25);
 
             chkMacroSelf = new CheckBox
             {
-                Text = "На себя [@player], если никого нет под курсором и в цели (для союзных)",
+                Text = "На себя [@player], если никого нет под курсором и в таргете",
                 Checked = true,
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(24))
+                Size = new Size(lw, S(23))
             };
             pnlBuild.Controls.Add(chkMacroSelf);
-            ly += S(26);
+            ly += S(25);
 
             chkMacroStopCast = new CheckBox
             {
-                Text = "/stopcasting — прерывать текущее заклинание (удобно для срочного диспела)",
+                Text = "/stopcasting — прерывать текущий каст (срочный диспел / сбитие)",
                 Checked = false,
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(24))
+                Size = new Size(lw, S(23))
             };
             pnlBuild.Controls.Add(chkMacroStopCast);
-            ly += S(26);
+            ly += S(25);
 
             chkMacroStartAttack = new CheckBox
             {
-                Text = "/startattack — включать автоатаку (при цели «Враг»)",
+                Text = "/startattack — включать автоатаку (только для цели «Враг»)",
                 Checked = false,
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ly),
-                Size = new Size(lw, S(24))
+                Size = new Size(lw, S(23))
             };
             pnlBuild.Controls.Add(chkMacroStartAttack);
+            ly += S(25);
+
+            chkMacroTrinkets = new CheckBox
+            {
+                Text = "/use 13 и /use 14 — прожимать оба тринкета перед кастом (бурст)",
+                Checked = false,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(lw, S(23))
+            };
+            pnlBuild.Controls.Add(chkMacroTrinkets);
 
             pnlViewMacros.Controls.Add(pnlBuild);
 
-            // Right Card: Output + Presets
+            // Right Card: Presets (9 classes) + Output + Scenario Explanation + Save directly to WoW
             WowPanel pnlOut = CreateCard(rightX, topY, rightW, cardH, true, WowPalette.GoldBright);
             int rw = rightW - S(32);
             int ry = S(14);
 
-            var lblOutCap = new Label
+            pnlOut.Controls.Add(new Label
             {
-                Text = "Готовый макрос и пресеты",
-                Font = new Font("Georgia", 12f, FontStyle.Bold),
+                Text = "Готовый макрос, разбор и запись в игру",
+                Font = new Font("Georgia", 11.4f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
-                Size = new Size(rw, S(28))
-            };
-            pnlOut.Controls.Add(lblOutCap);
-            ry += S(34);
-
-            var lblPreCap = new Label
-            {
-                Text = "Быстрые примеры (подставить в 1 клик):",
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
-                ForeColor = ColMuted,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(20))
-            };
-            pnlOut.Controls.Add(lblPreCap);
-            ry += S(24);
-
-            int pBtnW = (rw - S(10)) / 2;
-            int pBtnH = S(32);
-
-            WowButton btnPreHealRank = CreateButton("Хил: макс / Shift ур.1", S(16), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
-            btnPreHealRank.Click += delegate
-            {
-                ApplyMacroPreset(MacroMode.MouseoverAndModifier, MacroTargetType.FriendlyHelp,
-                    "Свет небес", "", "Shift", "", "1", "Нет", "", "", true, true, false, false);
-            };
-            pnlOut.Controls.Add(btnPreHealRank);
-
-            WowButton btnPreTwoHeals = CreateButton("Вспышка + Shift Свет + Alt", S(16) + pBtnW + S(10), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
-            btnPreTwoHeals.Click += delegate
-            {
-                ApplyMacroPreset(MacroMode.MouseoverAndModifier, MacroTargetType.FriendlyHelp,
-                    "Вспышка света", "", "Shift", "Свет небес", "", "Alt", "Очищение", "", true, true, false, false);
-            };
-            pnlOut.Controls.Add(btnPreTwoHeals);
-            ry += S(38);
-
-            WowButton btnPreDispel = CreateButton("Диспел маусовер + stopcast", S(16), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
-            btnPreDispel.Click += delegate
-            {
-                ApplyMacroPreset(MacroMode.MouseoverOnly, MacroTargetType.FriendlyHelp,
-                    "Очищение", "", "Shift", "", "", "Нет", "", "", true, true, true, false);
-            };
-            pnlOut.Controls.Add(btnPreDispel);
-
-            WowButton btnPreHarm = CreateButton("Враг по маусоверу (урон)", S(16) + pBtnW + S(10), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
-            btnPreHarm.Click += delegate
-            {
-                ApplyMacroPreset(MacroMode.MouseoverAndModifier, MacroTargetType.EnemyHarm,
-                    "Правосудие света", "", "Shift", "Молот правосудия", "", "Нет", "", "", true, false, false, true);
-            };
-            pnlOut.Controls.Add(btnPreHarm);
-            ry += S(44);
-
-            txtMacroOutput = new TextBox
-            {
-                Multiline = true,
-                ScrollBars = ScrollBars.Vertical,
-                BackColor = ColInput,
-                ForeColor = ColText,
-                BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Consolas", 10f, FontStyle.Regular),
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(212))
-            };
-            pnlOut.Controls.Add(txtMacroOutput);
-            ry += S(220);
-
-            lblMacroLength = new Label
-            {
-                Text = "Длина: 0 / 255 символов",
-                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
-                ForeColor = ColGood,
-                BackColor = Color.Transparent,
-                Location = new Point(S(16), ry),
-                Size = new Size(rw, S(24))
-            };
-            pnlOut.Controls.Add(lblMacroLength);
+                Size = new Size(rw, S(26))
+            });
             ry += S(30);
 
-            WowButton btnMacroCopy = CreateButton("Копировать макрос", S(16), ry, S(268), S(40), WowButtonStyle.Emerald);
-            btnMacroCopy.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
-            btnMacroCopy.Click += delegate
+            pnlOut.Controls.Add(new Label
             {
-                string txt = txtMacroOutput.Text;
-                if (string.IsNullOrWhiteSpace(txt))
-                {
-                    lblMacroCopyStatus.ForeColor = ColWarn;
-                    lblMacroCopyStatus.Text = "Сначала введите название способности.";
-                    return;
-                }
-                try
-                {
-                    Clipboard.SetText(txt);
-                    lblMacroCopyStatus.ForeColor = ColGood;
-                    lblMacroCopyStatus.Text = "Скопировано в буфер! В игре откройте /m и нажмите Ctrl+V.";
-                }
-                catch (Exception ex)
-                {
-                    lblMacroCopyStatus.ForeColor = ColErr;
-                    lblMacroCopyStatus.Text = "Не удалось скопировать: " + ex.Message;
-                }
-            };
-            pnlOut.Controls.Add(btnMacroCopy);
+                Text = "Класс:",
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(S(16), ry),
+                Size = new Size(S(58), S(28))
+            });
 
-            WowButton btnMacroClear = CreateButton("Очистить", S(294), ry, rw - S(278), S(40), WowButtonStyle.DarkIron);
+            cmbMacroClass = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(S(78), ry),
+                Size = new Size(S(184), S(28))
+            };
+            string[] classes = MacroBuilder.GetClassNames();
+            for (int i = 0; i < classes.Length; i++) cmbMacroClass.Items.Add(classes[i]);
+            cmbMacroClass.SelectedIndex = 0;
+            cmbMacroClass.SelectedIndexChanged += delegate { RefreshClassPresetButtons(); };
+            pnlOut.Controls.Add(cmbMacroClass);
+
+            pnlOut.Controls.Add(new Label
+            {
+                Text = "Пресеты (1 клик):",
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleRight,
+                Location = new Point(S(268), ry),
+                Size = new Size(rw - S(252), S(28))
+            });
+            ry += S(32);
+
+            int pBtnW = (rw - S(10)) / 2;
+            int pBtnH = S(30);
+
+            btnMacroPresets[0] = CreateButton("", S(16), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
+            btnMacroPresets[0].Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+            btnMacroPresets[0].Click += delegate { OnPresetButtonClicked(0); };
+            pnlOut.Controls.Add(btnMacroPresets[0]);
+
+            btnMacroPresets[1] = CreateButton("", S(16) + pBtnW + S(10), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
+            btnMacroPresets[1].Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+            btnMacroPresets[1].Click += delegate { OnPresetButtonClicked(1); };
+            pnlOut.Controls.Add(btnMacroPresets[1]);
+            ry += S(34);
+
+            btnMacroPresets[2] = CreateButton("", S(16), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
+            btnMacroPresets[2].Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+            btnMacroPresets[2].Click += delegate { OnPresetButtonClicked(2); };
+            pnlOut.Controls.Add(btnMacroPresets[2]);
+
+            WowButton btnMacroClear = CreateButton("Очистить поля", S(16) + pBtnW + S(10), ry, pBtnW, pBtnH, WowButtonStyle.DarkIron);
+            btnMacroClear.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
             btnMacroClear.Click += delegate
             {
                 suppressMacroUpdate = true;
@@ -2525,41 +3015,144 @@ namespace WowAddonCleanerSuite
                     cmbMacroMod2Key.SelectedIndex = 0;
                     lblMacroCopyStatus.Text = string.Empty;
                 }
-                finally
-                {
-                    suppressMacroUpdate = false;
-                }
+                finally { suppressMacroUpdate = false; }
                 RebuildMacroOutput();
             };
             pnlOut.Controls.Add(btnMacroClear);
-            ry += S(46);
+            ry += S(36);
 
-            lblMacroCopyStatus = new Label
+            txtMacroOutput = new TextBox
             {
-                Text = string.Empty,
+                Multiline = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 9.6f, FontStyle.Regular),
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(94))
+            };
+            pnlOut.Controls.Add(txtMacroOutput);
+            ry += S(98);
+
+            lblMacroLength = new Label
+            {
+                Text = "Длина: 0 / 255 символов",
                 Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
                 ForeColor = ColGood,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
                 Size = new Size(rw, S(22))
             };
-            pnlOut.Controls.Add(lblMacroCopyStatus);
-            ry += S(26);
+            pnlOut.Controls.Add(lblMacroLength);
+            ry += S(24);
 
-            var lblMacroTip = new Label
+            pnlOut.Controls.Add(new Label
             {
-                Text = "Как поставить в WoW:\n1. Введите /m в чате → «Новый» → выберите иконку «?».\n2. Вставьте текст (Ctrl+V), сохраните и перетащите на панель.",
-                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
-                ForeColor = ColMuted,
+                Text = "Как сработает макрос (сценарии использования):",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                ForeColor = ColGold,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
-                Size = new Size(rw, cardH - ry - S(10))
+                Size = new Size(rw, S(20))
+            });
+            ry += S(21);
+
+            txtMacroExplain = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = Color.FromArgb(24, 21, 18),
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(128)),
+                TabStop = false
             };
-            pnlOut.Controls.Add(lblMacroTip);
+            pnlOut.Controls.Add(txtMacroExplain);
+            ry += S(133);
+
+            WowButton btnMacroCopy = CreateButton("Копировать макрос в буфер", S(16), ry, rw, S(34), WowButtonStyle.Emerald);
+            btnMacroCopy.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            btnMacroCopy.Click += delegate
+            {
+                string txt = txtMacroOutput.Text;
+                if (string.IsNullOrWhiteSpace(txt))
+                {
+                    lblMacroCopyStatus.ForeColor = ColWarn;
+                    lblMacroCopyStatus.Text = "Сначала введите название способности.";
+                    return;
+                }
+                try
+                {
+                    Clipboard.SetText(txt);
+                    lblMacroCopyStatus.ForeColor = ColGood;
+                    lblMacroCopyStatus.Text = "Скопировано! Откройте /m в игре и нажмите Ctrl+V.";
+                }
+                catch (Exception ex)
+                {
+                    lblMacroCopyStatus.ForeColor = ColErr;
+                    lblMacroCopyStatus.Text = "Ошибка буфера: " + ex.Message;
+                }
+            };
+            pnlOut.Controls.Add(btnMacroCopy);
+            ry += S(38);
+
+            lblMacroCopyStatus = new Label
+            {
+                Text = string.Empty,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = ColGood,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(20))
+            };
+            pnlOut.Controls.Add(lblMacroCopyStatus);
+            ry += S(22);
+
+            pnlOut.Controls.Add(new Label
+            {
+                Text = "Записать напрямую в WoW (macros-cache.txt):",
+                Font = new Font("Segoe UI", 8.7f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(20))
+            });
+            ry += S(22);
+
+            txtMacroSaveName = new TextBox
+            {
+                Text = "Свет+",
+                MaxLength = 16,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(S(16), ry),
+                Size = new Size(S(102), S(28))
+            };
+            pnlOut.Controls.Add(txtMacroSaveName);
+
+            cmbMacroSaveTarget = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(S(124), ry),
+                Size = new Size(rw - S(220), S(28))
+            };
+            pnlOut.Controls.Add(cmbMacroSaveTarget);
+
+            WowButton btnMacroWriteWow = CreateButton("В игру", S(16) + rw - S(104), ry - S(1), S(104), S(30), WowButtonStyle.AmberGold);
+            btnMacroWriteWow.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            btnMacroWriteWow.Click += BtnMacroWriteWow_Click;
+            pnlOut.Controls.Add(btnMacroWriteWow);
 
             pnlViewMacros.Controls.Add(pnlOut);
 
-            // Wire live rebuild events
             EventHandler rebuildHandler = delegate
             {
                 if (!suppressMacroUpdate) RebuildMacroOutput();
@@ -2581,40 +3174,86 @@ namespace WowAddonCleanerSuite
             chkMacroSelf.CheckedChanged += rebuildHandler;
             chkMacroStopCast.CheckedChanged += rebuildHandler;
             chkMacroStartAttack.CheckedChanged += rebuildHandler;
+            chkMacroTrinkets.CheckedChanged += rebuildHandler;
 
+            RefreshClassPresetButtons();
             RebuildMacroOutput();
         }
 
-        private void ApplyMacroPreset(
-            MacroMode mode, MacroTargetType target,
-            string baseSpell, string baseRank,
-            string mod1Key, string mod1Spell, string mod1Rank,
-            string mod2Key, string mod2Spell, string mod2Rank,
-            bool tooltip, bool selfFallback, bool stopCast, bool startAttack)
+        private async void EnsureMacrosInitializedAsync()
         {
+            if (macrosInitialized) return;
+            macrosInitialized = true;
+
+            string wowDir = await ResolveWowDirAsync();
+            if (this.IsDisposed || string.IsNullOrEmpty(wowDir)) return;
+
+            List<WowMacroTarget> targets = await Task.Run(() => MacroFileStore.DiscoverTargets(wowDir));
+            if (this.IsDisposed) return;
+
+            macroSaveTargets = targets ?? new List<WowMacroTarget>();
+            cmbMacroSaveTarget.Items.Clear();
+            for (int i = 0; i < macroSaveTargets.Count; i++)
+            {
+                cmbMacroSaveTarget.Items.Add(macroSaveTargets[i]);
+            }
+            if (cmbMacroSaveTarget.Items.Count > 0) cmbMacroSaveTarget.SelectedIndex = 0;
+        }
+
+        private void RefreshClassPresetButtons()
+        {
+            string cls = cmbMacroClass.Text;
+            currentClassPresets = MacroBuilder.GetPresetsForClass(cls);
+            for (int i = 0; i < 3; i++)
+            {
+                if (i < currentClassPresets.Count)
+                {
+                    btnMacroPresets[i].Text = currentClassPresets[i].Title;
+                    btnMacroPresets[i].Enabled = true;
+                }
+                else
+                {
+                    btnMacroPresets[i].Text = "—";
+                    btnMacroPresets[i].Enabled = false;
+                }
+            }
+        }
+
+        private void OnPresetButtonClicked(int idx)
+        {
+            if (idx < 0 || idx >= currentClassPresets.Count) return;
+            ClassMacroPreset p = currentClassPresets[idx];
+            ApplyMacroPreset(p.Spec, p.MacroName);
+        }
+
+        private void ApplyMacroPreset(MacroSpec s, string macroName)
+        {
+            if (s == null) return;
             suppressMacroUpdate = true;
             try
             {
-                rbMacroMouseover.Checked = (mode == MacroMode.MouseoverOnly);
-                rbMacroModifier.Checked = (mode == MacroMode.ModifierOnly);
-                rbMacroCombo.Checked = (mode == MacroMode.MouseoverAndModifier);
+                rbMacroMouseover.Checked = (s.Mode == MacroMode.MouseoverOnly);
+                rbMacroModifier.Checked = (s.Mode == MacroMode.ModifierOnly);
+                rbMacroCombo.Checked = (s.Mode == MacroMode.MouseoverAndModifier);
 
-                cmbMacroTarget.SelectedIndex = (target == MacroTargetType.EnemyHarm) ? 1 : (target == MacroTargetType.AnyExists ? 2 : 0);
-                txtMacroBaseSpell.Text = baseSpell;
-                txtMacroBaseRank.Text = baseRank;
+                cmbMacroTarget.SelectedIndex = (s.TargetType == MacroTargetType.EnemyHarm) ? 1 : (s.TargetType == MacroTargetType.AnyExists ? 2 : 0);
+                txtMacroBaseSpell.Text = s.BaseSpell;
+                txtMacroBaseRank.Text = s.BaseRank;
 
-                SelectComboItem(cmbMacroMod1Key, mod1Key);
-                txtMacroMod1Spell.Text = mod1Spell;
-                txtMacroMod1Rank.Text = mod1Rank;
+                SelectComboItem(cmbMacroMod1Key, string.IsNullOrEmpty(s.Mod1Key) ? "Shift" : s.Mod1Key);
+                txtMacroMod1Spell.Text = s.Mod1Spell;
+                txtMacroMod1Rank.Text = s.Mod1Rank;
 
-                SelectComboItem(cmbMacroMod2Key, mod2Key);
-                txtMacroMod2Spell.Text = mod2Spell;
-                txtMacroMod2Rank.Text = mod2Rank;
+                SelectComboItem(cmbMacroMod2Key, string.IsNullOrEmpty(s.Mod2Key) ? "Нет" : s.Mod2Key);
+                txtMacroMod2Spell.Text = s.Mod2Spell;
+                txtMacroMod2Rank.Text = s.Mod2Rank;
 
-                chkMacroTooltip.Checked = tooltip;
-                chkMacroSelf.Checked = selfFallback;
-                chkMacroStopCast.Checked = stopCast;
-                chkMacroStartAttack.Checked = startAttack;
+                chkMacroTooltip.Checked = s.IncludeShowTooltip;
+                chkMacroSelf.Checked = s.FallbackSelfPlayer;
+                chkMacroStopCast.Checked = s.IncludeStopCasting;
+                chkMacroStartAttack.Checked = s.IncludeStartAttack;
+                chkMacroTrinkets.Checked = s.IncludeTrinkets;
+                if (!string.IsNullOrEmpty(macroName)) txtMacroSaveName.Text = macroName;
                 lblMacroCopyStatus.Text = string.Empty;
             }
             finally
@@ -2676,33 +3315,966 @@ namespace WowAddonCleanerSuite
                 IncludeShowTooltip = chkMacroTooltip.Checked,
                 FallbackSelfPlayer = chkMacroSelf.Checked,
                 IncludeStopCasting = chkMacroStopCast.Checked,
-                IncludeStartAttack = chkMacroStartAttack.Checked
+                IncludeStartAttack = chkMacroStartAttack.Checked,
+                IncludeTrinkets = chkMacroTrinkets.Checked
             };
 
             MacroBuildResult res = MacroBuilder.Build(spec);
             txtMacroOutput.Text = res.MacroText;
+            txtMacroExplain.Text = res.ExplanationText;
             lblMacroLength.ForeColor = res.ExceedsWowLimit ? ColErr : (res.CharCount > 0 ? ColGood : ColMuted);
             lblMacroLength.Text = res.CharCount > 0
                 ? string.Format("Длина: {0} / 255 символов — {1}", res.CharCount, res.ExceedsWowLimit ? "ПРЕВЫШЕН ЛИМИТ WoW!" : "укладывается в лимит WoW")
                 : res.StatusHint;
         }
 
-        // ==================== VIEW 3: HD ICONS ====================
+        private void BtnMacroWriteWow_Click(object sender, EventArgs e)
+        {
+            if (macroSaveTargets.Count == 0 || cmbMacroSaveTarget.SelectedIndex < 0)
+            {
+                MessageBox.Show(this, "Аккаунты/персонажи WoW не найдены (нужна папка WTF\\Account).", "Нет цели записи", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (BackupManager.IsWowRunning())
+            {
+                DialogResult warn = MessageBox.Show(this,
+                    "World of Warcraft сейчас запущен! Игра перезаписывает macros-cache.txt при выходе из клиента.\nДля надёжной записи лучше сначала закрыть игру.\n\nВсё равно записать сейчас?",
+                    "Игра запущена", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (warn != DialogResult.Yes) return;
+            }
+
+            WowMacroTarget target = macroSaveTargets[cmbMacroSaveTarget.SelectedIndex];
+            try
+            {
+                bool updated;
+                string bakPath;
+                MacroFileStore.SaveMacroToFile(target.CacheFilePath, txtMacroSaveName.Text, txtMacroOutput.Text, target.IsCharacter, out updated, out bakPath);
+                lblMacroCopyStatus.ForeColor = ColGood;
+                lblMacroCopyStatus.Text = updated
+                    ? string.Format("Макрос «{0}» обновлён в игре!", txtMacroSaveName.Text)
+                    : string.Format("Макрос «{0}» добавлен в игру!", txtMacroSaveName.Text);
+                MessageBox.Show(this,
+                    string.Format("Макрос «{0}» успешно {1} в:\n{2}{3}\n\nЗапустите игру и откройте /m.",
+                        txtMacroSaveName.Text.Trim(), updated ? "обновлён" : "добавлен", target.CacheFilePath,
+                        !string.IsNullOrEmpty(bakPath) ? ("\n\nБэкап файла:\n" + bakPath) : ""),
+                    "Записано в WoW", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось записать макрос:\n" + ex.Message, "Ошибка записи", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        // ==================== VIEW 4: FPS, CVAR & WTF MAINTENANCE ====================
+        private void BuildTweaksView()
+        {
+            btnSubTweakCvar = CreateButton("1. FPS, CPU и настройки CVar (Config.wtf)", pad, S(12), S(380), S(34), WowButtonStyle.Copper);
+            btnSubTweakCvar.Font = new Font("Segoe UI", 9.3f, FontStyle.Bold);
+            btnSubTweakCvar.Click += delegate { SwitchTweakSubTab(0); };
+            pnlViewTweaks.Controls.Add(btnSubTweakCvar);
+
+            btnSubTweakMaint = CreateButton("2. Очистка мусора и Бэкап настроек (WTF)", pad + S(390), S(12), S(380), S(34), WowButtonStyle.DarkIron);
+            btnSubTweakMaint.Font = new Font("Segoe UI", 9.3f, FontStyle.Bold);
+            btnSubTweakMaint.Click += delegate { SwitchTweakSubTab(1); };
+            pnlViewTweaks.Controls.Add(btnSubTweakMaint);
+
+            int yBar = S(54);
+            pnlViewTweaks.Controls.Add(new Label
+            {
+                Text = "Клиент WoW:",
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                ForeColor = ColGold,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(pad, yBar + S(2)),
+                Size = new Size(S(108), S(28))
+            });
+
+            txtTweakWowDir = new TextBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(pad + S(112), yBar + S(2)),
+                Size = new Size(innerW - S(358), S(28))
+            };
+            pnlViewTweaks.Controls.Add(txtTweakWowDir);
+
+            WowButton btnTwBrowse = CreateButton("Обзор...", pad + innerW - S(236), yBar, S(108), S(32), WowButtonStyle.DarkIron);
+            btnTwBrowse.Click += delegate
+            {
+                using (var dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "Выберите папку игры WoW (_forever_)";
+                    dlg.ShowNewFolderButton = false;
+                    if (Directory.Exists(txtTweakWowDir.Text)) dlg.SelectedPath = txtTweakWowDir.Text;
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        string norm = IconsCore.NormalizeWowDir(dlg.SelectedPath);
+                        txtTweakWowDir.Text = !string.IsNullOrEmpty(norm) ? norm : dlg.SelectedPath;
+                        RefreshAllTweaksDataAsync();
+                    }
+                }
+            };
+            pnlViewTweaks.Controls.Add(btnTwBrowse);
+
+            WowButton btnTwRefresh = CreateButton("Обновить", pad + innerW - S(120), yBar, S(120), S(32), WowButtonStyle.Teal);
+            btnTwRefresh.Click += delegate { RefreshAllTweaksDataAsync(); };
+            pnlViewTweaks.Controls.Add(btnTwRefresh);
+
+            pnlTweaksCvarSub = new Panel
+            {
+                BackColor = ColBg,
+                Location = new Point(0, S(94)),
+                Size = new Size(totalW, bodyH - S(94))
+            };
+            pnlViewTweaks.Controls.Add(pnlTweaksCvarSub);
+
+            pnlTweaksMaintSub = new Panel
+            {
+                BackColor = ColBg,
+                Location = new Point(0, S(94)),
+                Size = new Size(totalW, bodyH - S(94)),
+                Visible = false
+            };
+            pnlViewTweaks.Controls.Add(pnlTweaksMaintSub);
+
+            BuildTweaksCvarSubView();
+            BuildTweaksMaintSubView();
+        }
+
+        private void SwitchTweakSubTab(int subTab)
+        {
+            activeTweakSubTab = (subTab == 1) ? 1 : 0;
+            pnlTweaksCvarSub.Visible = (activeTweakSubTab == 0);
+            pnlTweaksMaintSub.Visible = (activeTweakSubTab == 1);
+            btnSubTweakCvar.ButtonStyle = (activeTweakSubTab == 0) ? WowButtonStyle.Copper : WowButtonStyle.DarkIron;
+            btnSubTweakMaint.ButtonStyle = (activeTweakSubTab == 1) ? WowButtonStyle.Copper : WowButtonStyle.DarkIron;
+        }
+
+        private void BuildTweaksCvarSubView()
+        {
+            int y = S(4);
+            pnlTweaksCvarSub.Controls.Add(new Label
+            {
+                Text = "Быстрые пресеты:",
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(pad, y),
+                Size = new Size(S(142), S(32))
+            });
+
+            WowButton btnQuiet = CreateButton("Тихий ПК (144 FPS / фон 30)", pad + S(148), y, S(260), S(32), WowButtonStyle.DarkIron);
+            btnQuiet.Click += delegate
+            {
+                chkCvarUseMaxFps.Checked = true; nudCvarMaxFps.Value = 144;
+                chkCvarUseMaxFpsBk.Checked = true; nudCvarMaxFpsBk.Value = 30;
+                nudCvarSqw.Value = 150;
+                chkCvarPreload.Checked = true;
+                lblCvarStatus.ForeColor = ColGold;
+                lblCvarStatus.Text = "Выбран пресет «Тихий ПК» — нажмите «Применить к Config.wtf».";
+            };
+            pnlTweaksCvarSub.Controls.Add(btnQuiet);
+
+            WowButton btnRaid = CreateButton("Макс. рейд (240 FPS / 100 мс)", pad + S(418), y, S(270), S(32), WowButtonStyle.DarkIron);
+            btnRaid.Click += delegate
+            {
+                chkCvarUseMaxFps.Checked = true; nudCvarMaxFps.Value = 240;
+                chkCvarUseMaxFpsBk.Checked = true; nudCvarMaxFpsBk.Value = 45;
+                nudCvarSqw.Value = 100;
+                chkCvarRawMouse.Checked = true;
+                cmbCvarWeather.SelectedIndex = 0;
+                chkCvarNoGlow.Checked = true;
+                chkCvarNoDeath.Checked = true;
+                nudCvarCamera.Value = 2.6m;
+                chkCvarAutoLoot.Checked = true;
+                lblCvarStatus.ForeColor = ColGold;
+                lblCvarStatus.Text = "Выбран пресет «Макс. рейд» — нажмите «Применить к Config.wtf».";
+            };
+            pnlTweaksCvarSub.Controls.Add(btnRaid);
+
+            WowButton btnComfort = CreateButton("Комфорт (без мыла + камера)", pad + S(698), y, innerW - S(698), S(32), WowButtonStyle.DarkIron);
+            btnComfort.Click += delegate
+            {
+                nudCvarCamera.Value = 2.6m;
+                chkCvarNoGlow.Checked = true;
+                chkCvarNoDeath.Checked = true;
+                chkCvarAutoLoot.Checked = true;
+                chkCvarRawMouse.Checked = true;
+                lblCvarStatus.ForeColor = ColGold;
+                lblCvarStatus.Text = "Выбран пресет «Комфорт» — нажмите «Применить к Config.wtf».";
+            };
+            pnlTweaksCvarSub.Controls.Add(btnComfort);
+            y += S(44);
+
+            int colW = S(502);
+            int cardH = S(404);
+
+            // Left Card: FPS, CPU & Network
+            WowPanel pnlLeft = CreateCard(pad, y, colW, cardH, true, WowPalette.CopperFlame);
+            int ly = S(14);
+            pnlLeft.Controls.Add(new Label
+            {
+                Text = "FPS, температура CPU и отклик",
+                Font = new Font("Georgia", 11f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(26))
+            });
+            ly += S(38);
+
+            chkCvarUseMaxFps = new CheckBox
+            {
+                Text = "Ограничить FPS в игре (useMaxFPS):",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(S(310), S(26))
+            };
+            pnlLeft.Controls.Add(chkCvarUseMaxFps);
+
+            nudCvarMaxFps = new NumericUpDown
+            {
+                Minimum = 30, Maximum = 360, Value = 144, Increment = 5,
+                BackColor = ColInput, ForeColor = ColText, BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(colW - S(136), ly), Size = new Size(S(120), S(28))
+            };
+            pnlLeft.Controls.Add(nudCvarMaxFps);
+            ly += S(44);
+
+            chkCvarUseMaxFpsBk = new CheckBox
+            {
+                Text = "Ограничить FPS в фоне Alt-Tab (useMaxFPSBk):",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(S(340), S(26))
+            };
+            pnlLeft.Controls.Add(chkCvarUseMaxFpsBk);
+
+            nudCvarMaxFpsBk = new NumericUpDown
+            {
+                Minimum = 15, Maximum = 144, Value = 30, Increment = 5,
+                BackColor = ColInput, ForeColor = ColText, BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(colW - S(136), ly), Size = new Size(S(120), S(28))
+            };
+            pnlLeft.Controls.Add(nudCvarMaxFpsBk);
+            ly += S(48);
+
+            pnlLeft.Controls.Add(new Label
+            {
+                Text = "Окно очереди заклинаний (SpellQueueWindow, мс):",
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(22))
+            });
+            ly += S(26);
+
+            nudCvarSqw = new NumericUpDown
+            {
+                Minimum = 50, Maximum = 400, Value = 150, Increment = 10,
+                BackColor = ColInput, ForeColor = ColText, BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(S(16), ly), Size = new Size(S(116), S(28))
+            };
+            pnlLeft.Controls.Add(nudCvarSqw);
+
+            WowButton bSq100 = CreateButton("100 мс (резче)", S(142), ly - S(1), S(116), S(30), WowButtonStyle.DarkIron);
+            bSq100.Click += delegate { nudCvarSqw.Value = 100; };
+            pnlLeft.Controls.Add(bSq100);
+
+            WowButton bSq150 = CreateButton("150 мс", S(266), ly - S(1), S(86), S(30), WowButtonStyle.DarkIron);
+            bSq150.Click += delegate { nudCvarSqw.Value = 150; };
+            pnlLeft.Controls.Add(bSq150);
+
+            WowButton bSq400 = CreateButton("400 (дефолт)", S(360), ly - S(1), S(124), S(30), WowButtonStyle.DarkIron);
+            bSq400.Click += delegate { nudCvarSqw.Value = 400; };
+            pnlLeft.Controls.Add(bSq400);
+            ly += S(48);
+
+            chkCvarRawMouse = new CheckBox
+            {
+                Text = "Прямой ввод мыши без скачков (rawMouseEnable=1)",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(26))
+            };
+            pnlLeft.Controls.Add(chkCvarRawMouse);
+            ly += S(34);
+
+            chkCvarPreload = new CheckBox
+            {
+                Text = "Не фризить подгрузкой моделей (worldPreloadNonCritical=0)",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(26))
+            };
+            pnlLeft.Controls.Add(chkCvarPreload);
+            ly += S(42);
+
+            pnlLeft.Controls.Add(new Label
+            {
+                Text = "Совет: ограничение FPS до частоты монитора (144/240) и 30 FPS в фоне резко снижает нагрев и нагрузку на процессор.",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(56))
+            });
+
+            pnlTweaksCvarSub.Controls.Add(pnlLeft);
+
+            // Right Card: Camera & Visual Comfort
+            WowPanel pnlRight = CreateCard(pad + colW + S(20), y, colW, cardH, true, WowPalette.GoldBright);
+            int ry = S(14);
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Камера, графика и комфорт",
+                Font = new Font("Georgia", 11f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(26))
+            });
+            ry += S(40);
+
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Макс. отдаление камеры (1.0 – 2.6):",
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(S(16), ry),
+                Size = new Size(S(310), S(28))
+            });
+            nudCvarCamera = new NumericUpDown
+            {
+                DecimalPlaces = 1, Minimum = 1.0m, Maximum = 2.6m, Value = 2.6m, Increment = 0.2m,
+                BackColor = ColInput, ForeColor = ColText, BorderStyle = BorderStyle.FixedSingle,
+                Location = new Point(colW - S(136), ry), Size = new Size(S(120), S(28))
+            };
+            pnlRight.Controls.Add(nudCvarCamera);
+            ry += S(46);
+
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Плотность дождя и снега (weatherDensity):",
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(S(16), ry),
+                Size = new Size(S(290), S(28))
+            });
+            cmbCvarWeather = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = ColInput, ForeColor = ColText, FlatStyle = FlatStyle.Flat,
+                Location = new Point(colW - S(186), ry), Size = new Size(S(170), S(28))
+            };
+            cmbCvarWeather.Items.AddRange(new object[] { "0 — выкл", "1 — минимум", "2 — средне", "3 — максимум" });
+            cmbCvarWeather.SelectedIndex = 1;
+            pnlRight.Controls.Add(cmbCvarWeather);
+            ry += S(50);
+
+            chkCvarNoGlow = new CheckBox
+            {
+                Text = "Убрать мыльное полноэкранное свечение (ffxGlow=0)",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(26))
+            };
+            pnlRight.Controls.Add(chkCvarNoGlow);
+            ry += S(34);
+
+            chkCvarNoDeath = new CheckBox
+            {
+                Text = "Убрать мыльный эффект призрака при смерти (ffxDeath=0)",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(26))
+            };
+            pnlRight.Controls.Add(chkCvarNoDeath);
+            ry += S(34);
+
+            chkCvarAutoLoot = new CheckBox
+            {
+                Text = "Включить автолут по умолчанию (autoLootDefault=1)",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(26))
+            };
+            pnlRight.Controls.Add(chkCvarAutoLoot);
+            ry += S(44);
+
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Перед любым сохранением старый Config.wtf копируется в папку WTF\\_ConfigBackups\\.\nЕсли игра сейчас запущена — закройте её перед записью (иначе клиент перезапишет настройки при выходе).",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(68))
+            });
+
+            pnlTweaksCvarSub.Controls.Add(pnlRight);
+
+            int botY = y + cardH + S(14);
+            WowButton btnCvarApply = CreateButton("Применить к Config.wtf", pad, botY, S(260), S(38), WowButtonStyle.Emerald);
+            btnCvarApply.Font = new Font("Segoe UI", 9.6f, FontStyle.Bold);
+            btnCvarApply.Click += BtnCvarApply_Click;
+            pnlTweaksCvarSub.Controls.Add(btnCvarApply);
+
+            btnCvarRollback = CreateButton("Откатить Config.wtf", pad + S(272), botY, S(210), S(38), WowButtonStyle.DarkIron);
+            btnCvarRollback.Click += BtnCvarRollback_Click;
+            pnlTweaksCvarSub.Controls.Add(btnCvarRollback);
+
+            lblCvarStatus = new Label
+            {
+                Text = "Настройки загружаются из Config.wtf...",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(pad + S(494), botY + S(4)),
+                Size = new Size(innerW - S(494), S(30))
+            };
+            pnlTweaksCvarSub.Controls.Add(lblCvarStatus);
+        }
+
+        private void BuildTweaksMaintSubView()
+        {
+            int colW = S(502);
+            int cardH = S(466);
+            int y = S(4);
+
+            // Left Card: Junk + Orphan SavedVariables
+            WowPanel pnlLeft = CreateCard(pad, y, colW, cardH, true, WowPalette.HordeCrimson);
+            int ly = S(14);
+            pnlLeft.Controls.Add(new Label
+            {
+                Text = "Очистка мусора и сиротских SavedVariables",
+                Font = new Font("Georgia", 10.6f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(26))
+            });
+            ly += S(32);
+
+            chkCleanCache = new CheckBox
+            {
+                Text = "Cache — кэш предметов/моделей (0 МБ)",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(24))
+            };
+            pnlLeft.Controls.Add(chkCleanCache);
+            ly += S(26);
+
+            chkCleanErrors = new CheckBox
+            {
+                Text = "Errors — дампы крашей игры (0 МБ)",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(24))
+            };
+            pnlLeft.Controls.Add(chkCleanErrors);
+            ly += S(26);
+
+            chkCleanLogs = new CheckBox
+            {
+                Text = "Logs — старые логи боя и чата (0 МБ)",
+                Checked = false,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(24))
+            };
+            pnlLeft.Controls.Add(chkCleanLogs);
+            ly += S(32);
+
+            pnlLeft.Controls.Add(new Label
+            {
+                Text = "Сиротские SavedVariables (от уже удалённых аддонов):",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(20))
+            });
+            ly += S(22);
+
+            clbOrphanSv = new CheckedListBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                CheckOnClick = true,
+                Location = new Point(S(16), ly),
+                Size = new Size(colW - S(32), S(234))
+            };
+            pnlLeft.Controls.Add(clbOrphanSv);
+            Win32.EnableDarkScrollBar(clbOrphanSv.Handle);
+
+            btnCleanExecute = CreateButton("Очистить выбранное", S(16), cardH - S(50), S(254), S(36), WowButtonStyle.HordeCrimson);
+            btnCleanExecute.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
+            btnCleanExecute.Click += BtnCleanExecute_Click;
+            pnlLeft.Controls.Add(btnCleanExecute);
+
+            WowButton btnOrphanToggle = CreateButton("Снять/выбрать сиротские", S(282), cardH - S(50), colW - S(298), S(36), WowButtonStyle.DarkIron);
+            btnOrphanToggle.Click += delegate
+            {
+                bool anyUnchecked = false;
+                for (int i = 0; i < clbOrphanSv.Items.Count; i++)
+                {
+                    if (!clbOrphanSv.GetItemChecked(i)) { anyUnchecked = true; break; }
+                }
+                for (int i = 0; i < clbOrphanSv.Items.Count; i++)
+                {
+                    clbOrphanSv.SetItemChecked(i, anyUnchecked);
+                }
+            };
+            pnlLeft.Controls.Add(btnOrphanToggle);
+            pnlTweaksMaintSub.Controls.Add(pnlLeft);
+
+            // Right Card: WTF ZIP Snapshot & Restore
+            WowPanel pnlRight = CreateCard(pad + colW + S(20), y, colW, cardH, true, WowPalette.SapphireTeal);
+            int ry = S(14);
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Резервная копия всей папки WTF (ZIP)",
+                Font = new Font("Georgia", 10.6f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(26))
+            });
+            ry += S(32);
+
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Архивирует настройки всех аддонов, позиции окон, макросы и Config.wtf в папку _WTFBackups\\.",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(38))
+            });
+            ry += S(44);
+
+            btnWtfCreateZip = CreateButton("Создать ZIP-бэкап WTF сейчас", S(16), ry, colW - S(32), S(38), WowButtonStyle.Teal);
+            btnWtfCreateZip.Font = new Font("Segoe UI", 9.6f, FontStyle.Bold);
+            btnWtfCreateZip.Click += BtnWtfCreateZip_Click;
+            pnlRight.Controls.Add(btnWtfCreateZip);
+            ry += S(48);
+
+            pnlRight.Controls.Add(new Label
+            {
+                Text = "Доступные архивы бэкапов:",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(20))
+            });
+            ry += S(22);
+
+            lstWtfBackups = new ListBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                ItemHeight = S(24),
+                Location = new Point(S(16), ry),
+                Size = new Size(colW - S(32), S(210)),
+                IntegralHeight = false
+            };
+            pnlRight.Controls.Add(lstWtfBackups);
+            Win32.EnableDarkScrollBar(lstWtfBackups.Handle);
+
+            btnWtfRestoreZip = CreateButton("Восстановить из ZIP", S(16), cardH - S(50), S(254), S(36), WowButtonStyle.AmberGold);
+            btnWtfRestoreZip.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
+            btnWtfRestoreZip.Click += BtnWtfRestoreZip_Click;
+            pnlRight.Controls.Add(btnWtfRestoreZip);
+
+            WowButton btnOpenBak = CreateButton("Папка бэкапов", S(282), cardH - S(50), colW - S(298), S(36), WowButtonStyle.DarkIron);
+            btnOpenBak.Click += delegate
+            {
+                string wowDir = IconsCore.NormalizeWowDir(txtTweakWowDir.Text);
+                if (string.IsNullOrEmpty(wowDir)) return;
+                string bdir = MaintenanceManager.GetWtfBackupsDir(wowDir);
+                if (!Directory.Exists(bdir)) Directory.CreateDirectory(bdir);
+                try { Process.Start(new ProcessStartInfo(bdir) { UseShellExecute = true }); } catch { }
+            };
+            pnlRight.Controls.Add(btnOpenBak);
+            pnlTweaksMaintSub.Controls.Add(pnlRight);
+
+            lblMaintStatus = new Label
+            {
+                Text = "Очистка сиротских SavedVariables переносит их в резервную папку WTF\\_OrphanSVBackup_*.",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                Location = new Point(pad, y + cardH + S(12)),
+                Size = new Size(innerW, S(24))
+            };
+            pnlTweaksMaintSub.Controls.Add(lblMaintStatus);
+        }
+
+        private async void EnsureTweaksInitializedAsync()
+        {
+            if (tweaksInitialized) return;
+            tweaksInitialized = true;
+
+            lblCvarStatus.ForeColor = ColWarn;
+            lblCvarStatus.Text = "Поиск папки _forever_ и чтение Config.wtf...";
+            string wowDir = await ResolveWowDirAsync();
+            if (this.IsDisposed) return;
+
+            if (!string.IsNullOrEmpty(wowDir)) txtTweakWowDir.Text = wowDir;
+            RefreshAllTweaksDataAsync();
+        }
+
+        private async void RefreshAllTweaksDataAsync()
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtTweakWowDir.Text);
+            if (!string.IsNullOrEmpty(wowDir)) cachedWowDir = wowDir;
+
+            if (string.IsNullOrEmpty(wowDir) || !Directory.Exists(wowDir))
+            {
+                lblCvarStatus.ForeColor = ColErr;
+                lblCvarStatus.Text = "Папка клиента WoW (_forever_) не найдена.";
+                return;
+            }
+
+            Dictionary<string, string> cvars = null;
+            List<string> cfgBaks = null;
+            JunkStats stats = null;
+            List<OrphanSvItem> orphans = null;
+            List<WtfBackupInfo> zips = null;
+
+            await Task.Run(delegate
+            {
+                cvars = ConfigWtfManager.ReadCVars(wowDir);
+                cfgBaks = ConfigWtfManager.ListConfigBackups(wowDir);
+                stats = MaintenanceManager.ScanJunk(wowDir);
+                orphans = MaintenanceManager.FindOrphanSavedVariables(wowDir);
+                zips = MaintenanceManager.ListWtfSnapshots(wowDir);
+            });
+            if (this.IsDisposed) return;
+
+            ApplyCVarsToUi(cvars);
+            btnCvarRollback.Enabled = (cfgBaks != null && cfgBaks.Count > 0);
+            lblCvarStatus.ForeColor = ColGood;
+            lblCvarStatus.Text = string.Format("Config.wtf прочитан (параметров: {0}, бэкапов: {1}).",
+                cvars != null ? cvars.Count : 0, cfgBaks != null ? cfgBaks.Count : 0);
+
+            if (stats != null)
+            {
+                chkCleanCache.Text = string.Format("Cache — кэш предметов/моделей ({0:F1} МБ, {1} файл.)", stats.CacheBytes / (1024.0 * 1024.0), stats.CacheFiles);
+                chkCleanErrors.Text = string.Format("Errors — дампы крашей игры ({0:F1} МБ, {1} файл.)", stats.ErrorsBytes / (1024.0 * 1024.0), stats.ErrorsFiles);
+                chkCleanLogs.Text = string.Format("Logs — старые логи боя и чата ({0:F1} МБ, {1} файл.)", stats.LogsBytes / (1024.0 * 1024.0), stats.LogsFiles);
+            }
+
+            orphanItems = orphans ?? new List<OrphanSvItem>();
+            clbOrphanSv.BeginUpdate();
+            clbOrphanSv.Items.Clear();
+            for (int i = 0; i < orphanItems.Count; i++) clbOrphanSv.Items.Add(orphanItems[i], true);
+            clbOrphanSv.EndUpdate();
+
+            wtfBackups = zips ?? new List<WtfBackupInfo>();
+            lstWtfBackups.BeginUpdate();
+            lstWtfBackups.Items.Clear();
+            for (int i = 0; i < wtfBackups.Count; i++) lstWtfBackups.Items.Add(wtfBackups[i]);
+            lstWtfBackups.EndUpdate();
+            if (wtfBackups.Count > 0) lstWtfBackups.SelectedIndex = 0;
+            btnWtfRestoreZip.Enabled = wtfBackups.Count > 0;
+        }
+
+        private void ApplyCVarsToUi(Dictionary<string, string> cvars)
+        {
+            if (cvars == null) return;
+            string v;
+
+            if (cvars.TryGetValue("useMaxFPS", out v)) chkCvarUseMaxFps.Checked = (v == "1");
+            if (cvars.TryGetValue("maxFPS", out v)) SetNudSafe(nudCvarMaxFps, v);
+            if (cvars.TryGetValue("useMaxFPSBk", out v)) chkCvarUseMaxFpsBk.Checked = (v == "1");
+            if (cvars.TryGetValue("maxFPSBk", out v)) SetNudSafe(nudCvarMaxFpsBk, v);
+            if (cvars.TryGetValue("SpellQueueWindow", out v)) SetNudSafe(nudCvarSqw, v);
+            if (cvars.TryGetValue("rawMouseEnable", out v)) chkCvarRawMouse.Checked = (v == "1");
+            if (cvars.TryGetValue("worldPreloadNonCritical", out v)) chkCvarPreload.Checked = (v == "0");
+            if (cvars.TryGetValue("cameraDistanceMaxZoomFactor", out v)) SetNudDecimalSafe(nudCvarCamera, v);
+            if (cvars.TryGetValue("weatherDensity", out v))
+            {
+                int w;
+                if (int.TryParse(v, out w) && w >= 0 && w <= 3) cmbCvarWeather.SelectedIndex = w;
+            }
+            if (cvars.TryGetValue("ffxGlow", out v)) chkCvarNoGlow.Checked = (v == "0");
+            if (cvars.TryGetValue("ffxDeath", out v)) chkCvarNoDeath.Checked = (v == "0");
+            if (cvars.TryGetValue("autoLootDefault", out v)) chkCvarAutoLoot.Checked = (v == "1");
+        }
+
+        private static void SetNudSafe(NumericUpDown nud, string raw)
+        {
+            decimal parsed;
+            if (decimal.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out parsed))
+            {
+                nud.Value = Math.Max(nud.Minimum, Math.Min(nud.Maximum, parsed));
+            }
+        }
+
+        private static void SetNudDecimalSafe(NumericUpDown nud, string raw)
+        {
+            decimal parsed;
+            if (decimal.TryParse(raw.Replace(',', '.'), NumberStyles.Any, CultureInfo.InvariantCulture, out parsed))
+            {
+                nud.Value = Math.Max(nud.Minimum, Math.Min(nud.Maximum, parsed));
+            }
+        }
+
+        private async void BtnCvarApply_Click(object sender, EventArgs e)
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtTweakWowDir.Text);
+            if (string.IsNullOrEmpty(wowDir) || !Directory.Exists(wowDir)) return;
+
+            if (BackupManager.IsWowRunning())
+            {
+                DialogResult warn = MessageBox.Show(this,
+                    "World of Warcraft сейчас запущен — клиент может перезаписать Config.wtf при выходе.\nПродолжить сохранение?",
+                    "Игра запущена", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (warn != DialogResult.Yes) return;
+            }
+
+            var updates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            updates["useMaxFPS"] = chkCvarUseMaxFps.Checked ? "1" : "0";
+            updates["maxFPS"] = ((int)nudCvarMaxFps.Value).ToString(CultureInfo.InvariantCulture);
+            updates["useMaxFPSBk"] = chkCvarUseMaxFpsBk.Checked ? "1" : "0";
+            updates["maxFPSBk"] = ((int)nudCvarMaxFpsBk.Value).ToString(CultureInfo.InvariantCulture);
+            updates["SpellQueueWindow"] = ((int)nudCvarSqw.Value).ToString(CultureInfo.InvariantCulture);
+            updates["rawMouseEnable"] = chkCvarRawMouse.Checked ? "1" : "0";
+            updates["worldPreloadNonCritical"] = chkCvarPreload.Checked ? "0" : "1";
+            updates["cameraDistanceMaxZoomFactor"] = nudCvarCamera.Value.ToString("0.0", CultureInfo.InvariantCulture);
+            updates["weatherDensity"] = Math.Max(0, cmbCvarWeather.SelectedIndex).ToString(CultureInfo.InvariantCulture);
+            updates["ffxGlow"] = chkCvarNoGlow.Checked ? "0" : "1";
+            updates["ffxDeath"] = chkCvarNoDeath.Checked ? "0" : "1";
+            updates["autoLootDefault"] = chkCvarAutoLoot.Checked ? "1" : "0";
+
+            try
+            {
+                string bakPath = string.Empty;
+                await Task.Run(() => ConfigWtfManager.ApplyCVars(wowDir, updates, out bakPath));
+                lblCvarStatus.ForeColor = ColGood;
+                lblCvarStatus.Text = "Настройки сохранены в Config.wtf (бэкап создан)!";
+                btnCvarRollback.Enabled = true;
+                MessageBox.Show(this,
+                    string.Format("Настройки FPS, камеры и CVar записаны в Config.wtf!{0}",
+                        !string.IsNullOrEmpty(bakPath) ? ("\n\nРезервная копия:\n" + bakPath) : ""),
+                    "Сохранено", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка записи Config.wtf:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async void BtnCvarRollback_Click(object sender, EventArgs e)
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtTweakWowDir.Text);
+            if (string.IsNullOrEmpty(wowDir)) return;
+
+            List<string> baks = ConfigWtfManager.ListConfigBackups(wowDir);
+            if (baks.Count == 0)
+            {
+                MessageBox.Show(this, "Бэкапов Config.wtf пока нет.", "Нет бэкапов", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            DialogResult confirm = MessageBox.Show(this,
+                "Откатить Config.wtf к последней сохранённой копии:\n" + Path.GetFileName(baks[0]) + "?",
+                "Откат Config.wtf", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes) return;
+
+            try
+            {
+                ConfigWtfManager.RestoreConfigBackup(wowDir, baks[0]);
+                Dictionary<string, string> cv = await Task.Run(() => ConfigWtfManager.ReadCVars(wowDir));
+                ApplyCVarsToUi(cv);
+                lblCvarStatus.ForeColor = ColGood;
+                lblCvarStatus.Text = "Config.wtf восстановлен из " + Path.GetFileName(baks[0]);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка отката Config.wtf:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async void BtnCleanExecute_Click(object sender, EventArgs e)
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtTweakWowDir.Text);
+            if (string.IsNullOrEmpty(wowDir) || !Directory.Exists(wowDir)) return;
+
+            var selectedOrphans = new List<OrphanSvItem>();
+            for (int i = 0; i < orphanItems.Count; i++)
+            {
+                if (i < clbOrphanSv.Items.Count && clbOrphanSv.GetItemChecked(i))
+                {
+                    selectedOrphans.Add(orphanItems[i]);
+                }
+            }
+
+            if (!chkCleanCache.Checked && !chkCleanErrors.Checked && !chkCleanLogs.Checked && selectedOrphans.Count == 0)
+            {
+                MessageBox.Show(this, "Не выбрано ни одной категории для очистки.", "Ничего не выбрано", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            DialogResult confirm = MessageBox.Show(this,
+                string.Format("Выполнить очистку выбранных папок (Cache={0}, Errors={1}, Logs={2}) и перенести сиротских SavedVariables: {3} шт. в бэкап?",
+                    chkCleanCache.Checked ? "да" : "нет", chkCleanErrors.Checked ? "да" : "нет",
+                    chkCleanLogs.Checked ? "да" : "нет", selectedOrphans.Count),
+                "Подтверждение очистки", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (confirm != DialogResult.Yes) return;
+
+            btnCleanExecute.Enabled = false;
+            try
+            {
+                long freed = 0;
+                int junkFiles = 0;
+                int movedOrph = 0;
+                string orphBak = string.Empty;
+
+                await Task.Run(delegate
+                {
+                    junkFiles = MaintenanceManager.CleanJunk(wowDir, chkCleanCache.Checked, chkCleanErrors.Checked, chkCleanLogs.Checked, out freed);
+                    if (selectedOrphans.Count > 0)
+                    {
+                        movedOrph = MaintenanceManager.BackupAndRemoveOrphans(wowDir, selectedOrphans, out orphBak);
+                    }
+                });
+
+                lblMaintStatus.ForeColor = ColGood;
+                lblMaintStatus.Text = string.Format("Очищено файлов: {0} ({1:F1} МБ), перенесено SavedVariables в бэкап: {2}.",
+                    junkFiles, freed / (1024.0 * 1024.0), movedOrph);
+
+                MessageBox.Show(this,
+                    string.Format("Очистка завершена!\nУдалено файлов мусора: {0} ({1:F1} МБ)\nПеренесено сиротских SavedVariables: {2}{3}",
+                        junkFiles, freed / (1024.0 * 1024.0), movedOrph,
+                        !string.IsNullOrEmpty(orphBak) ? ("\nБэкап:\n" + orphBak) : ""),
+                    "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                RefreshAllTweaksDataAsync();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка очистки:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!this.IsDisposed) btnCleanExecute.Enabled = true;
+            }
+        }
+
+        private async void BtnWtfCreateZip_Click(object sender, EventArgs e)
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtTweakWowDir.Text);
+            if (string.IsNullOrEmpty(wowDir) || !Directory.Exists(wowDir)) return;
+
+            btnWtfCreateZip.Enabled = false;
+            btnWtfRestoreZip.Enabled = false;
+            lblMaintStatus.ForeColor = ColWarn;
+            lblMaintStatus.Text = "Создание ZIP-архива WTF...";
+
+            try
+            {
+                string zipPath = await Task.Run(() => MaintenanceManager.CreateWtfSnapshot(wowDir, delegate(int pct, string msg)
+                {
+                    if (!this.IsDisposed && this.IsHandleCreated)
+                    {
+                        this.BeginInvoke((Action)delegate { if (!this.IsDisposed) lblMaintStatus.Text = msg; });
+                    }
+                }));
+
+                lblMaintStatus.ForeColor = ColGood;
+                lblMaintStatus.Text = "ZIP-бэкап создан: " + Path.GetFileName(zipPath);
+                RefreshAllTweaksDataAsync();
+                MessageBox.Show(this, "Полная резервная копия папки WTF сохранена:\n" + zipPath, "Бэкап создан", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                lblMaintStatus.ForeColor = ColErr;
+                lblMaintStatus.Text = "Ошибка создания ZIP: " + ex.Message;
+                MessageBox.Show(this, "Не удалось создать ZIP-бэкап:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!this.IsDisposed) btnWtfCreateZip.Enabled = true;
+            }
+        }
+
+        private async void BtnWtfRestoreZip_Click(object sender, EventArgs e)
+        {
+            string wowDir = IconsCore.NormalizeWowDir(txtTweakWowDir.Text);
+            int idx = lstWtfBackups.SelectedIndex;
+            if (string.IsNullOrEmpty(wowDir) || idx < 0 || idx >= wtfBackups.Count) return;
+
+            WtfBackupInfo zip = wtfBackups[idx];
+            DialogResult confirm = MessageBox.Show(this,
+                string.Format("Восстановить всю папку WTF (аддоны, макросы, Config.wtf) из архива:\n{0}?\n\nУбедитесь, что игра сейчас закрыта.", zip.FileName),
+                "Восстановление WTF", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (confirm != DialogResult.Yes) return;
+
+            btnWtfRestoreZip.Enabled = false;
+            btnWtfCreateZip.Enabled = false;
+            try
+            {
+                int restored = await Task.Run(() => MaintenanceManager.RestoreWtfSnapshot(wowDir, zip.FullPath));
+                lblMaintStatus.ForeColor = ColGood;
+                lblMaintStatus.Text = string.Format("Восстановлено файлов в WTF: {0}.", restored);
+                RefreshAllTweaksDataAsync();
+                MessageBox.Show(this, string.Format("Папка WTF восстановлена (файлов: {0}).", restored), "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка восстановления ZIP:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!this.IsDisposed) btnWtfCreateZip.Enabled = true;
+            }
+        }
+
+        // ==================== VIEW 5: HD ICONS ====================
         private void BuildIconsView()
         {
             int cardW = S(780);
             int leftX = (totalW - cardW) / 2;
             int y = S(22);
 
-            var lblIconHeader = new Label
+            pnlViewIcons.Controls.Add(new Label
             {
                 Text = "Forever Icons — иконки HD 256×256",
                 Font = new Font("Georgia", 13f, FontStyle.Bold),
                 ForeColor = ColGold,
                 Location = new Point(leftX, y),
                 Size = new Size(cardW - S(190), S(28))
-            };
-            pnlViewIcons.Controls.Add(lblIconHeader);
+            });
 
             lblIconRelease = new Label
             {
@@ -2716,19 +4288,18 @@ namespace WowAddonCleanerSuite
             pnlViewIcons.Controls.Add(lblIconRelease);
             y += S(32);
 
-            var lblIconSub = new Label
+            pnlViewIcons.Controls.Add(new Label
             {
                 Text = "Официальный релиз hastecraft/forever-icons (GitHub). Аддоны (AddOns) и настройки (WTF) при распаковке не затрагиваются.",
                 Font = new Font("Segoe UI", 9f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 Location = new Point(leftX, y),
                 Size = new Size(cardW, S(24))
-            };
-            pnlViewIcons.Controls.Add(lblIconSub);
+            });
             y += S(34);
 
             WowPanel pnlPath = CreateCard(leftX, y, cardW, S(122), true, WowPalette.SapphireTeal);
-            var lblPathCaption = new Label
+            pnlPath.Controls.Add(new Label
             {
                 Text = "Папка клиента World of Warcraft (_forever_):",
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
@@ -2736,8 +4307,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(14), S(10)),
                 Size = new Size(cardW - S(28), S(24))
-            };
-            pnlPath.Controls.Add(lblPathCaption);
+            });
 
             txtIconPath = new TextBox
             {
@@ -2747,10 +4317,7 @@ namespace WowAddonCleanerSuite
                 Location = new Point(S(14), S(40)),
                 Size = new Size(cardW - S(244), S(28))
             };
-            txtIconPath.TextChanged += delegate
-            {
-                if (iconsInitialized) ValidateIconWowDirAsync(txtIconPath.Text);
-            };
+            txtIconPath.TextChanged += delegate { if (iconsInitialized) ValidateIconWowDirAsync(txtIconPath.Text); };
             pnlPath.Controls.Add(txtIconPath);
 
             btnIconBrowse = CreateButton("Обзор...", cardW - S(222), S(39), S(100), S(30), WowButtonStyle.DarkIron);
@@ -2776,7 +4343,7 @@ namespace WowAddonCleanerSuite
             y += S(136);
 
             WowPanel pnlVar = CreateCard(leftX, y, cardW, S(158), true, WowPalette.GoldBright);
-            var lblVarCaption = new Label
+            pnlVar.Controls.Add(new Label
             {
                 Text = "Вариант оформления иконок:",
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
@@ -2784,8 +4351,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(14), S(10)),
                 Size = new Size(cardW - S(28), S(24))
-            };
-            pnlVar.Controls.Add(lblVarCaption);
+            });
 
             rbBlackFrame = new RadioButton
             {
@@ -2798,7 +4364,7 @@ namespace WowAddonCleanerSuite
             };
             pnlVar.Controls.Add(rbBlackFrame);
 
-            var lblBlackHint = new Label
+            pnlVar.Controls.Add(new Label
             {
                 Text = "Рекомендуется для стандартных панелей команд и стандартного интерфейса.",
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
@@ -2806,8 +4372,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(38), S(68)),
                 Size = new Size(cardW - S(52), S(22))
-            };
-            pnlVar.Controls.Add(lblBlackHint);
+            });
 
             rbOriginal = new RadioButton
             {
@@ -2820,7 +4385,7 @@ namespace WowAddonCleanerSuite
             };
             pnlVar.Controls.Add(rbOriginal);
 
-            var lblOrigHint = new Label
+            pnlVar.Controls.Add(new Label
             {
                 Text = "Выбирайте этот вариант, если используете ElvUI или Masque (свои рамки).",
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
@@ -2828,8 +4393,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(38), S(126)),
                 Size = new Size(cardW - S(52), S(22))
-            };
-            pnlVar.Controls.Add(lblOrigHint);
+            });
             pnlViewIcons.Controls.Add(pnlVar);
             y += S(172);
 
@@ -2847,11 +4411,8 @@ namespace WowAddonCleanerSuite
 
             iconProgressBar = new WowProgressBar
             {
-                Minimum = 0,
-                Maximum = 1000,
-                Value = 0,
-                Location = new Point(leftX, y),
-                Size = new Size(cardW, S(24))
+                Minimum = 0, Maximum = 1000, Value = 0,
+                Location = new Point(leftX, y), Size = new Size(cardW, S(24))
             };
             pnlViewIcons.Controls.Add(iconProgressBar);
             y += S(32);
@@ -2890,17 +4451,10 @@ namespace WowAddonCleanerSuite
             lblIconPathInfo.ForeColor = ColWarn;
             lblIconPathInfo.Text = "Поиск папки _forever_ на дисках...";
 
-            string detected = !string.IsNullOrWhiteSpace(initialPathArg)
-                ? initialPathArg
-                : (!string.IsNullOrEmpty(cachedWowDir) ? cachedWowDir : await Task.Run(() => IconsCore.DetectWowForeverDir()));
-
+            string detected = await ResolveWowDirAsync();
             if (this.IsDisposed) return;
 
-            cachedWowDir = detected;
-            if (!string.IsNullOrEmpty(detected))
-            {
-                txtIconPath.Text = detected;
-            }
+            if (!string.IsNullOrEmpty(detected)) txtIconPath.Text = detected;
             ValidateIconWowDirAsync(txtIconPath.Text);
 
             try
@@ -2908,9 +4462,7 @@ namespace WowAddonCleanerSuite
                 ReleaseInfo rel = await IconsCore.ResolveReleaseAssetsAsync();
                 if (this.IsDisposed) return;
                 currentIconRelease = rel;
-                lblIconRelease.Text = rel.FromApi
-                    ? string.Format("GitHub: {0}", rel.TagName)
-                    : string.Format("Пакет: {0}", rel.TagName);
+                lblIconRelease.Text = rel.FromApi ? string.Format("GitHub: {0}", rel.TagName) : string.Format("Пакет: {0}", rel.TagName);
                 double blackMb = rel.BlackFrameSize / (1024.0 * 1024.0);
                 double origGb = rel.OriginalSize / (1024.0 * 1024.0 * 1024.0);
                 rbBlackFrame.Text = string.Format("Чёрная рамка (Black-frame) — ~{0:F0} МБ скачать / ~1.3 ГБ на диске", blackMb);
@@ -2927,6 +4479,7 @@ namespace WowAddonCleanerSuite
             if (!string.IsNullOrEmpty(norm) && IconsCore.IsValidWowForeverDir(norm))
             {
                 currentWowDir = norm;
+                cachedWowDir = norm;
                 btnIconOpen.Enabled = true;
                 lblIconPathInfo.ForeColor = ColWarn;
                 lblIconPathInfo.Text = "Клиент найден. Подсчёт установленных иконок...";
@@ -2961,10 +4514,7 @@ namespace WowAddonCleanerSuite
             {
                 dlg.Description = "Выберите папку с игрой (World of Warcraft\\_forever_)";
                 dlg.ShowNewFolderButton = false;
-                if (!string.IsNullOrEmpty(currentWowDir) && Directory.Exists(currentWowDir))
-                {
-                    dlg.SelectedPath = currentWowDir;
-                }
+                if (!string.IsNullOrEmpty(currentWowDir) && Directory.Exists(currentWowDir)) dlg.SelectedPath = currentWowDir;
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
                     string norm = IconsCore.NormalizeWowDir(dlg.SelectedPath);
@@ -2977,10 +4527,7 @@ namespace WowAddonCleanerSuite
         private void BtnIconOpen_Click(object sender, EventArgs e)
         {
             string dir = IconsCore.NormalizeWowDir(txtIconPath.Text);
-            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-            {
-                Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
-            }
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
         }
 
         private void SetIconBusyState(bool busy)
@@ -3021,10 +4568,7 @@ namespace WowAddonCleanerSuite
                 if (runningRes != DialogResult.Yes) return;
             }
 
-            try
-            {
-                IconsCore.CheckWritePermission(targetDir);
-            }
+            try { IconsCore.CheckWritePermission(targetDir); }
             catch (UnauthorizedAccessException)
             {
                 DialogResult uac = MessageBox.Show(this,
@@ -3032,10 +4576,7 @@ namespace WowAddonCleanerSuite
                     "Нужны права администратора", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
                 if (uac == DialogResult.Yes)
                 {
-                    if (Win32.RelaunchAsAdministrator(string.Format("--view=icons --path=\"{0}\"", targetDir)))
-                    {
-                        Application.Exit();
-                    }
+                    if (Win32.RelaunchAsAdministrator(string.Format("--view=icons --path=\"{0}\"", targetDir))) Application.Exit();
                 }
                 return;
             }
@@ -3113,9 +4654,7 @@ namespace WowAddonCleanerSuite
 
                 string doneMsg = string.Format("HD-иконки успешно установлены!\nРаспаковано файлов: {0}", extracted);
                 if (!string.IsNullOrEmpty(texNote)) doneMsg += "\n\n" + texNote;
-                doneMsg += BackupManager.IsWowRunning()
-                    ? "\n\nПерезапустите World of Warcraft, чтобы иконки обновились."
-                    : "\n\nМожно запускать игру!";
+                doneMsg += BackupManager.IsWowRunning() ? "\n\nПерезапустите World of Warcraft, чтобы иконки обновились." : "\n\nМожно запускать игру!";
 
                 MessageBox.Show(this, doneMsg, "Установка завершена", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
@@ -3183,8 +4722,7 @@ namespace WowAddonCleanerSuite
                 iconProgressBar.Value = 0;
                 lblIconStatus.ForeColor = ColGood;
                 lblIconStatus.Text = string.Format("Удаление завершено (удалено файлов: {0}).", removed);
-                MessageBox.Show(this,
-                    string.Format("HD-иконки удалены (файлов удалено: {0}). Игра вернётся к стандартным иконкам.", removed),
+                MessageBox.Show(this, string.Format("HD-иконки удалены (файлов удалено: {0}). Игра вернётся к стандартным иконкам.", removed),
                     "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
@@ -3199,16 +4737,15 @@ namespace WowAddonCleanerSuite
             }
         }
 
-        // ==================== VIEW 4: BACKGROUND ENTER CLICKER ====================
+        // ==================== VIEW 6: BACKGROUND ENTER CLICKER ====================
         private void BuildClickerView()
         {
             int cw = S(960);
             int leftX = (totalW - cw) / 2;
             int y = S(18);
 
-            // Top card: Target window
             WowPanel pnlTarget = CreateCard(leftX, y, cw, S(122), true, WowPalette.FelEmerald);
-            var lblWinCap = new Label
+            pnlTarget.Controls.Add(new Label
             {
                 Text = "Целевое окно (куда отправлять нажатия Enter в фоне):",
                 Font = new Font("Georgia", 10.6f, FontStyle.Bold),
@@ -3216,15 +4753,12 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), S(10)),
                 Size = new Size(cw - S(32), S(24))
-            };
-            pnlTarget.Controls.Add(lblWinCap);
+            });
 
             cmbClickWindows = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = ColInput,
-                ForeColor = ColText,
-                FlatStyle = FlatStyle.Flat,
+                BackColor = ColInput, ForeColor = ColText, FlatStyle = FlatStyle.Flat,
                 Location = new Point(S(16), S(42)),
                 Size = new Size(cw - S(364), S(30))
             };
@@ -3256,12 +4790,11 @@ namespace WowAddonCleanerSuite
             int colW = S(470);
             int colH = S(396);
 
-            // Left card: Settings
             WowPanel pnlSet = CreateCard(leftX, y, colW, colH, true, WowPalette.GoldBright);
             int sw = colW - S(32);
             int sy = S(14);
 
-            var lblSetCap = new Label
+            pnlSet.Controls.Add(new Label
             {
                 Text = "Настройки нажатий",
                 Font = new Font("Georgia", 11.2f, FontStyle.Bold),
@@ -3269,20 +4802,19 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), sy),
                 Size = new Size(sw, S(26))
-            };
-            pnlSet.Controls.Add(lblSetCap);
-            sy += S(38);
+            });
+            sy += S(36);
 
             nudClickInterval = AddNumericSettingRow(pnlSet, "Интервал (мс):", sy, 50, 60000, 500, 50, colW);
-            sy += S(46);
+            sy += S(44);
 
             nudClickJitter = AddNumericSettingRow(pnlSet, "Случайный разброс ± (мс):", sy, 0, 10000, 50, 10, colW);
-            sy += S(46);
+            sy += S(44);
 
             nudClickHold = AddNumericSettingRow(pnlSet, "Удержание клавиши (мс):", sy, 10, 500, 40, 5, colW);
-            sy += S(48);
+            sy += S(46);
 
-            var lblHk = new Label
+            pnlSet.Controls.Add(new Label
             {
                 Text = "Горячая клавиша Старт/Стоп:",
                 Font = new Font("Segoe UI", 9.4f, FontStyle.Regular),
@@ -3291,15 +4823,12 @@ namespace WowAddonCleanerSuite
                 TextAlign = ContentAlignment.MiddleLeft,
                 Location = new Point(S(16), sy),
                 Size = new Size(S(240), S(28))
-            };
-            pnlSet.Controls.Add(lblHk);
+            });
 
             cmbClickHotkey = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = ColInput,
-                ForeColor = ColText,
-                FlatStyle = FlatStyle.Flat,
+                BackColor = ColInput, ForeColor = ColText, FlatStyle = FlatStyle.Flat,
                 Location = new Point(colW - S(160), sy),
                 Size = new Size(S(144), S(30))
             };
@@ -3307,7 +4836,7 @@ namespace WowAddonCleanerSuite
             cmbClickHotkey.SelectedIndex = 0;
             cmbClickHotkey.SelectedIndexChanged += delegate { UpdateClickerToggleButtonVisual(); };
             pnlSet.Controls.Add(cmbClickHotkey);
-            sy += S(50);
+            sy += S(46);
 
             chkClickSendChar = new CheckBox
             {
@@ -3316,10 +4845,10 @@ namespace WowAddonCleanerSuite
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), sy),
-                Size = new Size(sw, S(28))
+                Size = new Size(sw, S(26))
             };
             pnlSet.Controls.Add(chkClickSendChar);
-            sy += S(34);
+            sy += S(30);
 
             chkClickTopMost = new CheckBox
             {
@@ -3328,19 +4857,31 @@ namespace WowAddonCleanerSuite
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), sy),
-                Size = new Size(sw, S(28))
+                Size = new Size(sw, S(26))
             };
             chkClickTopMost.CheckedChanged += delegate { this.TopMost = chkClickTopMost.Checked; };
             pnlSet.Controls.Add(chkClickTopMost);
+            sy += S(30);
+
+            chkClickTray = new CheckBox
+            {
+                Text = "Сворачивать в системный трей при работе кликера",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), sy),
+                Size = new Size(sw, S(26))
+            };
+            pnlSet.Controls.Add(chkClickTray);
 
             pnlViewClicker.Controls.Add(pnlSet);
 
-            // Right card: Controls & Stats
+            // Right Card: Controls & Stats
             WowPanel pnlCtrl = CreateCard(leftX + colW + S(20), y, colW, colH, true, WowPalette.FelEmerald);
             int rw = colW - S(32);
             int ry = S(14);
 
-            var lblCtrlCap = new Label
+            pnlCtrl.Controls.Add(new Label
             {
                 Text = "Управление и статус",
                 Font = new Font("Georgia", 11.2f, FontStyle.Bold),
@@ -3348,8 +4889,7 @@ namespace WowAddonCleanerSuite
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
                 Size = new Size(rw, S(26))
-            };
-            pnlCtrl.Controls.Add(lblCtrlCap);
+            });
             ry += S(38);
 
             btnClickToggle = CreateButton("▶ СТАРТ (F8)", S(16), ry, S(254), S(46), WowButtonStyle.Emerald);
@@ -3418,6 +4958,7 @@ namespace WowAddonCleanerSuite
             btnClickAdmin.Visible = !isAdmin;
             btnClickAdmin.Click += delegate
             {
+                SaveCurrentSettings();
                 if (Win32.RelaunchAsAdministrator("--view=clicker"))
                 {
                     StopClicker();
@@ -3427,28 +4968,26 @@ namespace WowAddonCleanerSuite
             pnlCtrl.Controls.Add(btnClickAdmin);
             ry += S(48);
 
-            var lblTip = new Label
+            pnlCtrl.Controls.Add(new Label
             {
-                Text = "Важно: не сворачивайте WoW кнопкой «–» в панель задач! Просто переключитесь в браузер или другое окно через Alt-Tab — тогда Enter стабильно доходит в фоне.\n\nЕсли вы вернётесь в главное меню («← В меню»), работающий кликер продолжит работать.",
+                Text = "Важно: не сворачивайте WoW кнопкой «–» в панель задач! Просто переключитесь в другое окно через Alt-Tab — тогда Enter стабильно доходит в фоне.\n\nПри сворачивании нашей программы с активным кликером она уходит в трей.",
                 Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
                 Size = new Size(rw, colH - ry - S(12))
-            };
-            pnlCtrl.Controls.Add(lblTip);
+            });
 
             pnlViewClicker.Controls.Add(pnlCtrl);
 
-            var lblClickerFoot = new Label
+            pnlViewClicker.Controls.Add(new Label
             {
                 Text = "Совет: если игра запущена от имени администратора, нажмите «От админа», чтобы Windows (UIPI) не блокировал PostMessageW.",
                 Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 Location = new Point(leftX, y + colH + S(14)),
                 Size = new Size(cw, S(24))
-            };
-            pnlViewClicker.Controls.Add(lblClickerFoot);
+            });
 
             clickStatusTimer = new System.Windows.Forms.Timer { Interval = 500 };
             clickStatusTimer.Tick += delegate { UpdateClickWindowLiveStatus(); };
@@ -3462,7 +5001,7 @@ namespace WowAddonCleanerSuite
 
         private NumericUpDown AddNumericSettingRow(Panel parent, string labelText, int y, int min, int max, int val, int inc, int panelW)
         {
-            var lbl = new Label
+            parent.Controls.Add(new Label
             {
                 Text = labelText,
                 Font = new Font("Segoe UI", 9.4f, FontStyle.Regular),
@@ -3471,18 +5010,12 @@ namespace WowAddonCleanerSuite
                 TextAlign = ContentAlignment.MiddleLeft,
                 Location = new Point(S(16), y),
                 Size = new Size(S(240), S(28))
-            };
-            parent.Controls.Add(lbl);
+            });
 
             var nud = new NumericUpDown
             {
-                Minimum = min,
-                Maximum = max,
-                Value = val,
-                Increment = inc,
-                BackColor = ColInput,
-                ForeColor = ColText,
-                BorderStyle = BorderStyle.FixedSingle,
+                Minimum = min, Maximum = max, Value = val, Increment = inc,
+                BackColor = ColInput, ForeColor = ColText, BorderStyle = BorderStyle.FixedSingle,
                 Location = new Point(panelW - S(160), y + S(1)),
                 Size = new Size(S(144), S(28))
             };
@@ -3520,15 +5053,9 @@ namespace WowAddonCleanerSuite
             for (int i = 0; i < clickWindows.Count; i++)
             {
                 cmbClickWindows.Items.Add(clickWindows[i]);
-                if (prevHwnd != IntPtr.Zero && clickWindows[i].Hwnd == prevHwnd)
-                {
-                    selIdx = i;
-                }
+                if (prevHwnd != IntPtr.Zero && clickWindows[i].Hwnd == prevHwnd) selIdx = i;
             }
-            if (selIdx < 0 && clickWindows.Count > 0)
-            {
-                selIdx = 0;
-            }
+            if (selIdx < 0 && clickWindows.Count > 0) selIdx = 0;
             cmbClickWindows.EndUpdate();
 
             if (selIdx >= 0) cmbClickWindows.SelectedIndex = selIdx;
@@ -3583,10 +5110,7 @@ namespace WowAddonCleanerSuite
                 lblClickWinStatus.Text = "Окно открыто в фоне (Alt-Tab) — готово к фоновой отправке Enter.";
             }
 
-            if (!clickIsRunning && activeView != AppView.Clicker)
-            {
-                clickStatusTimer.Stop();
-            }
+            if (!clickIsRunning && activeView != AppView.Clicker) clickStatusTimer.Stop();
             UpdateClickerHomeAndHeaderBadges();
         }
 
@@ -3619,11 +5143,7 @@ namespace WowAddonCleanerSuite
                 await RefreshClickerWindowsAsync();
                 for (int i = 0; i < clickWindows.Count; i++)
                 {
-                    if (clickWindows[i].Hwnd == fg)
-                    {
-                        cmbClickWindows.SelectedIndex = i;
-                        break;
-                    }
+                    if (clickWindows[i].Hwnd == fg) { cmbClickWindows.SelectedIndex = i; break; }
                 }
             }
         }
@@ -3648,11 +5168,7 @@ namespace WowAddonCleanerSuite
             }
 
             int vk = GetSelectedHotkeyVk();
-            if (vk == 0)
-            {
-                hotkeyWasDown = false;
-                return;
-            }
+            if (vk == 0) { hotkeyWasDown = false; return; }
 
             bool isDown = (Win32.GetAsyncKeyState(vk) & 0x8000) != 0;
             if (isDown && !hotkeyWasDown)
@@ -3661,10 +5177,7 @@ namespace WowAddonCleanerSuite
                 if (clickIsRunning) StopClicker();
                 else if (activeView == AppView.Clicker) StartClicker();
             }
-            else if (!isDown)
-            {
-                hotkeyWasDown = false;
-            }
+            else if (!isDown) hotkeyWasDown = false;
         }
 
         private void BtnClickTest_Click(object sender, EventArgs e)
@@ -3675,9 +5188,7 @@ namespace WowAddonCleanerSuite
                 return;
             }
 
-            int holdMs = (int)nudClickHold.Value;
-            bool sendChar = chkClickSendChar.Checked;
-            SendResult res = Win32.SendEnter(clickTargetHwnd, holdMs, sendChar, null);
+            SendResult res = Win32.SendEnter(clickTargetHwnd, (int)nudClickHold.Value, chkClickSendChar.Checked, null);
             if (res.Success)
             {
                 Interlocked.Increment(ref clickCount);
@@ -3735,13 +5246,7 @@ namespace WowAddonCleanerSuite
                         clickLastTime = DateTime.Now;
                         if (!this.IsDisposed && this.IsHandleCreated)
                         {
-                            try
-                            {
-                                this.BeginInvoke((Action)delegate
-                                {
-                                    if (!this.IsDisposed) UpdateClickerStatsLabel();
-                                });
-                            }
+                            try { this.BeginInvoke((Action)delegate { if (!this.IsDisposed) UpdateClickerStatsLabel(); }); }
                             catch { }
                         }
                     }
@@ -3778,14 +5283,8 @@ namespace WowAddonCleanerSuite
             if (!clickIsRunning) return;
             clickIsRunning = false;
 
-            if (clickStopEvent != null)
-            {
-                try { clickStopEvent.Set(); } catch { }
-            }
-            if (clickWorkerThread != null && clickWorkerThread.IsAlive)
-            {
-                clickWorkerThread.Join(300);
-            }
+            if (clickStopEvent != null) { try { clickStopEvent.Set(); } catch { } }
+            if (clickWorkerThread != null && clickWorkerThread.IsAlive) clickWorkerThread.Join(300);
             clickWorkerThread = null;
 
             if (!this.IsDisposed)
@@ -3797,6 +5296,7 @@ namespace WowAddonCleanerSuite
                 }
                 UpdateClickerToggleButtonVisual();
                 UpdateClickerHomeAndHeaderBadges();
+                if (trayIcon != null && this.Visible) trayIcon.Visible = false;
             }
         }
 
@@ -3813,6 +5313,10 @@ namespace WowAddonCleanerSuite
             {
                 btnClickToggle.ButtonStyle = WowButtonStyle.Emerald;
                 btnClickToggle.Text = "▶ СТАРТ" + hkSuffix;
+            }
+            if (trayClickerMenuItem != null)
+            {
+                trayClickerMenuItem.Text = clickIsRunning ? ("Остановить кликер" + hkSuffix) : ("Запустить кликер" + hkSuffix);
             }
         }
 
@@ -3850,12 +5354,65 @@ namespace WowAddonCleanerSuite
                 {
                     string hk = cmbClickHotkey != null ? cmbClickHotkey.Text : "F8";
                     lblHomeClickerState.ForeColor = ColText;
-                    lblHomeClickerState.Text = string.Format("Остановлен  •  Горячая клавиша: {0}", hk);
+                    lblHomeClickerState.Text = string.Format("Остановлен  •  Клавиша: {0}", hk);
                 }
             }
         }
 
-        // ==================== SHARED HELPERS & UPDATES ====================
+        // ==================== SETTINGS PERSISTENCE & SHARED HELPERS ====================
+        private void LoadSettingsAndApply()
+        {
+            userSettings = SettingsStore.Load(null);
+            settingsLoaded = true;
+
+            if (!string.IsNullOrEmpty(userSettings.LastWowDir) && string.IsNullOrEmpty(cachedWowDir) && Directory.Exists(userSettings.LastWowDir))
+            {
+                cachedWowDir = userSettings.LastWowDir;
+            }
+
+            if (nudClickInterval != null) nudClickInterval.Value = userSettings.ClickerIntervalMs;
+            if (nudClickJitter != null) nudClickJitter.Value = userSettings.ClickerJitterMs;
+            if (nudClickHold != null) nudClickHold.Value = userSettings.ClickerHoldMs;
+            if (cmbClickHotkey != null) SelectComboItem(cmbClickHotkey, userSettings.ClickerHotkey);
+            if (chkClickSendChar != null) chkClickSendChar.Checked = userSettings.ClickerSendChar;
+            if (chkClickTopMost != null) chkClickTopMost.Checked = userSettings.ClickerTopMost;
+            if (chkClickTray != null) chkClickTray.Checked = userSettings.ClickerMinimizeToTray;
+
+            if (cmbMacroLocale != null && userSettings.MacroRankLocaleIndex < cmbMacroLocale.Items.Count)
+            {
+                cmbMacroLocale.SelectedIndex = userSettings.MacroRankLocaleIndex;
+            }
+            if (cmbMacroClass != null && userSettings.MacroClassIndex < cmbMacroClass.Items.Count)
+            {
+                cmbMacroClass.SelectedIndex = userSettings.MacroClassIndex;
+            }
+            UpdateClickerToggleButtonVisual();
+        }
+
+        private void SaveCurrentSettings()
+        {
+            if (!settingsLoaded) return;
+            try
+            {
+                if (!string.IsNullOrEmpty(cachedWowDir)) userSettings.LastWowDir = cachedWowDir;
+                if (!string.IsNullOrEmpty(currentAddOnsDir)) userSettings.LastAddOnsDir = currentAddOnsDir;
+
+                if (nudClickInterval != null) userSettings.ClickerIntervalMs = (int)nudClickInterval.Value;
+                if (nudClickJitter != null) userSettings.ClickerJitterMs = (int)nudClickJitter.Value;
+                if (nudClickHold != null) userSettings.ClickerHoldMs = (int)nudClickHold.Value;
+                if (cmbClickHotkey != null) userSettings.ClickerHotkey = cmbClickHotkey.Text;
+                if (chkClickSendChar != null) userSettings.ClickerSendChar = chkClickSendChar.Checked;
+                if (chkClickTopMost != null) userSettings.ClickerTopMost = chkClickTopMost.Checked;
+                if (chkClickTray != null) userSettings.ClickerMinimizeToTray = chkClickTray.Checked;
+
+                if (cmbMacroLocale != null) userSettings.MacroRankLocaleIndex = cmbMacroLocale.SelectedIndex;
+                if (cmbMacroClass != null) userSettings.MacroClassIndex = cmbMacroClass.SelectedIndex;
+
+                SettingsStore.Save(userSettings, null);
+            }
+            catch { }
+        }
+
         private WowPanel CreateCard(int x, int y, int w, int h, bool drawOrnaments, Color accentColor)
         {
             return new WowPanel
@@ -3885,6 +5442,11 @@ namespace WowAddonCleanerSuite
 
         private async void OnFormShown(object sender, EventArgs e)
         {
+            await Task.Run(delegate { }); // yield once so window paints immediately
+            if (this.IsDisposed) return;
+
+            LoadSettingsAndApply();
+
             if (!string.IsNullOrEmpty(justUpdatedTag))
             {
                 lblVersion.ForeColor = ColGood;
@@ -3920,8 +5482,7 @@ namespace WowAddonCleanerSuite
                 lblVersion.Text = string.Format("v{0}  •  офлайн / нет релиза", AppUpdater.CurrentVersion);
                 if (!silent)
                 {
-                    MessageBox.Show(this,
-                        "Не удалось проверить обновления на GitHub:\n" + info.ErrorMessage,
+                    MessageBox.Show(this, "Не удалось проверить обновления на GitHub:\n" + info.ErrorMessage,
                         "Проверка обновлений", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 return;
@@ -3942,8 +5503,7 @@ namespace WowAddonCleanerSuite
                 btnUpdate.Text = "Проверить обновления";
                 if (!silent)
                 {
-                    MessageBox.Show(this,
-                        string.Format("У вас уже установлена последняя версия ({0}).", info.TagName),
+                    MessageBox.Show(this, string.Format("У вас уже установлена последняя версия ({0}).", info.TagName),
                         "Обновления не требуются", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
@@ -3985,6 +5545,7 @@ namespace WowAddonCleanerSuite
                     });
 
                 isAppUpdating = false;
+                SaveCurrentSettings();
                 StopClicker();
                 Application.Exit();
             }
@@ -4005,23 +5566,19 @@ namespace WowAddonCleanerSuite
                 DialogResult res = MessageBox.Show(this,
                     "Идёт скачивание или обновление. Прервать операцию и выйти?",
                     "Подтверждение выхода", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (res != DialogResult.Yes)
-                {
-                    e.Cancel = true;
-                    return;
-                }
+                if (res != DialogResult.Yes) { e.Cancel = true; return; }
                 if (iconCts != null) iconCts.Cancel();
                 if (updateCts != null) updateCts.Cancel();
             }
 
+            SaveCurrentSettings();
             StopClicker();
+            DisposePreviewFont();
             if (clickStatusTimer != null) clickStatusTimer.Stop();
             if (clickCaptureTimer != null) clickCaptureTimer.Stop();
             if (clickHotkeyTimer != null) clickHotkeyTimer.Stop();
-            if (clickStopEvent != null)
-            {
-                try { clickStopEvent.Dispose(); } catch { }
-            }
+            if (clickStopEvent != null) { try { clickStopEvent.Dispose(); } catch { } }
+            if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); }
         }
     }
 }
