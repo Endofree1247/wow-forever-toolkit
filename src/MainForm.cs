@@ -6653,7 +6653,11 @@ namespace WowAddonCleanerSuite
                 isAppUpdating = false;
                 SaveCurrentSettings();
                 StopClicker();
+                DisposePreviewFont();
+                WowIconCache.ClearAndDispose();
+                if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
                 Application.Exit();
+                Environment.Exit(0);
             }
             catch (Exception ex)
             {

@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Близкие Тралла")]
 [assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, шрифты и кириллица, калькулятор макросов, твикер FPS/CVar/WTF, HD-иконки и кликер")]
 [assembly: AssemblyProduct("Близкие Тралла")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 
 namespace WowAddonCleanerSuite
 {
@@ -114,6 +114,13 @@ namespace WowAddonCleanerSuite
                 return SelfTestRunner.RunScanReport(scanReportSpec) ? 0 : 1;
             }
 
+            try
+            {
+                string leftoverOld = Application.ExecutablePath + ".old";
+                if (File.Exists(leftoverOld)) File.Delete(leftoverOld);
+            }
+            catch { }
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm(initialPath, initialAddOns, initialView, initialSubTab, initialMacroScreen, justUpdatedTag));
@@ -142,6 +149,50 @@ namespace WowAddonCleanerSuite
                 AppUpdateInfo upd = AppUpdater.CheckLatestReleaseAsync().GetAwaiter().GetResult();
                 log.Add(string.Format("INFO: AppUpdater.CheckLatestReleaseAsync() -> ok={0}, tag={1}, asset={2}, err={3}",
                     upd.CheckSucceeded, upd.TagName, upd.DownloadUrl ?? "<none>", upd.ErrorMessage ?? ""));
+
+                // 1b. Self-updater locked-exe + Cyrillic+brackets swap test
+                string swapDir = Path.Combine(tempRoot, "Тест Обновления [v1]");
+                Directory.CreateDirectory(swapDir);
+                string curSwapExe = Path.Combine(swapDir, "app.exe");
+                string newSwapExe = curSwapExe + ".new";
+                string oldSwapExe = curSwapExe + ".old";
+                File.WriteAllText(curSwapExe, "OLD", Encoding.UTF8);
+                File.WriteAllText(newSwapExe, "NEW", Encoding.UTF8);
+
+                var lockStream = new FileStream(curSwapExe, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                var lockReady = new ManualResetEventSlim(false);
+                var lockReleaser = new Thread(delegate()
+                {
+                    lockReady.Set();
+                    Thread.Sleep(450);
+                    try { lockStream.Dispose(); } catch { }
+                });
+                lockReleaser.IsBackground = true;
+                lockReleaser.Start();
+                lockReady.Wait();
+
+                string swapPs = AppUpdater.BuildPowerShellSwapScript(0, curSwapExe, newSwapExe, oldSwapExe, "v1.3.1", false);
+                string swapEncoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(swapPs));
+                var swapPsi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + swapEncoded,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                int swapExit = -1;
+                using (Process swapProc = Process.Start(swapPsi))
+                {
+                    if (swapProc != null && swapProc.WaitForExit(15000)) swapExit = swapProc.ExitCode;
+                }
+                lockReleaser.Join(2000);
+                bool swapOk = (swapExit == 0) &&
+                              File.Exists(curSwapExe) &&
+                              string.Equals(File.ReadAllText(curSwapExe, Encoding.UTF8), "NEW", StringComparison.Ordinal) &&
+                              !File.Exists(newSwapExe) &&
+                              !File.Exists(oldSwapExe);
+                log.Add((swapOk ? "PASS" : "FAIL") + string.Format(": AutoUpdater.SwapLockedCyrillicPath() (exit={0})", swapExit));
+                if (!swapOk) allPass = false;
 
                 // 2. ClickerEngine unit checks
                 bool wowWinOk = Win32.IsWowWindow("World of Warcraft", "GxWindowClass", "Wow.exe") &&

@@ -28,7 +28,7 @@ namespace WowAddonCleanerSuite
 
     public static class AppUpdater
     {
-        public const string CurrentVersion = "1.3.0";
+        public const string CurrentVersion = "1.3.1";
         public const string RepoOwner = "Endofree1247";
         public const string RepoName = "wow-forever-toolkit";
         public const string RepoUrl = "https://github.com/Endofree1247/wow-forever-toolkit";
@@ -229,7 +229,7 @@ namespace WowAddonCleanerSuite
             }
 
             int pid = Process.GetCurrentProcess().Id;
-            string psScript = BuildPowerShellSwapScript(pid, currentExePath, newExePath, oldExePath, info.TagName);
+            string psScript = BuildPowerShellSwapScript(pid, currentExePath, newExePath, oldExePath, info.TagName, true);
             string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(psScript));
 
             Process.Start(new ProcessStartInfo
@@ -246,19 +246,29 @@ namespace WowAddonCleanerSuite
             return (s ?? string.Empty).Replace("'", "''");
         }
 
-        private static string BuildPowerShellSwapScript(int pid, string curExe, string newExe, string oldExe, string tag)
+        internal static string BuildPowerShellSwapScript(int pid, string curExe, string newExe, string oldExe, string tag)
+        {
+            return BuildPowerShellSwapScript(pid, curExe, newExe, oldExe, tag, true);
+        }
+
+        internal static string BuildPowerShellSwapScript(int pid, string curExe, string newExe, string oldExe, string tag, bool launchAfter)
         {
             var sb = new StringBuilder();
+            sb.Append("$ErrorActionPreference = 'Stop';");
             sb.AppendFormat("$pidToWait = {0};", pid);
             sb.AppendFormat("$cur = '{0}';", EscapePsSingle(curExe));
             sb.AppendFormat("$new = '{0}';", EscapePsSingle(newExe));
             sb.AppendFormat("$old = '{0}';", EscapePsSingle(oldExe));
             sb.AppendFormat("$tag = '{0}';", EscapePsSingle(tag));
-            sb.Append("for ($i = 0; $i -lt 30; $i++) { if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 };");
-            sb.Append("for ($j = 0; $j -lt 15; $j++) { try { if (Test-Path $old) { Remove-Item $old -Force -ErrorAction SilentlyContinue }; if (Test-Path $cur) { Move-Item $cur $old -Force }; Move-Item $new $cur -Force; break } catch { Start-Sleep -Milliseconds 350 } };");
-            sb.Append("Start-Sleep -Milliseconds 200;");
-            sb.Append("if (Test-Path $cur) { Start-Process -FilePath $cur -ArgumentList ('--just-updated=' + $tag) };");
-            sb.Append("Start-Sleep -Milliseconds 800; if (Test-Path $old) { Remove-Item $old -Force -ErrorAction SilentlyContinue }");
+            sb.Append("if ($pidToWait -gt 0) { for ($i = 0; $i -lt 60; $i++) { if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 }; Start-Sleep -Milliseconds 300 };");
+            sb.Append("$swapped = $false;");
+            sb.Append("for ($j = 0; $j -lt 40; $j++) { try { if ([System.IO.File]::Exists($old)) { [System.IO.File]::Delete($old) }; if ([System.IO.File]::Exists($cur)) { [System.IO.File]::Move($cur, $old) }; [System.IO.File]::Move($new, $cur); $swapped = $true; break } catch { try { if ((-not [System.IO.File]::Exists($cur)) -and [System.IO.File]::Exists($old)) { [System.IO.File]::Move($old, $cur) } } catch {}; Start-Sleep -Milliseconds 300 } };");
+            sb.Append("if ((-not $swapped) -and [System.IO.File]::Exists($new)) { for ($k = 0; $k -lt 5; $k++) { try { [System.IO.File]::Copy($new, $cur, $true); try { [System.IO.File]::Delete($new) } catch {}; $swapped = $true; break } catch { Start-Sleep -Milliseconds 300 } } };");
+            if (launchAfter)
+            {
+                sb.Append("if ([System.IO.File]::Exists($cur)) { if ($swapped) { Start-Process -FilePath $cur -ArgumentList ('--just-updated=' + $tag) } else { Start-Process -FilePath $cur } };");
+            }
+            sb.Append("Start-Sleep -Milliseconds 800; try { if ([System.IO.File]::Exists($old)) { [System.IO.File]::Delete($old) } } catch {}");
             return sb.ToString();
         }
     }
