@@ -147,6 +147,18 @@ namespace WowAddonCleanerSuite
         private Panel pnlMacroWorkspace;
         private WowClassProfile selectedClassProfile;
         private bool macroSpellListMode;
+        private bool isShowingPopularMacros;
+        private WowButton btnPopularMacros;
+        private Panel pnlPopularMacros;
+        private Label lblPopListHeader;
+        private ListBox lstPopularMacros;
+        private List<PopularMacroEntry> currentPopularMacros = new List<PopularMacroEntry>();
+        private Label lblPopDetailTitle;
+        private Label lblPopVerifyBadge;
+        private TextBox txtPopCode;
+        private TextBox txtPopCircumstances;
+        private TextBox txtPopHowItWorks;
+        private Label lblPopStatus;
         private WowButton btnSpellViewIcons;
         private WowButton btnSpellViewList;
         private Label lblSpellInsertTarget;
@@ -2661,6 +2673,11 @@ namespace WowAddonCleanerSuite
             {
                 OpenMacroClassWorkspace(MacroBuilder.GetClassProfile("Паладин"), false, true);
             }
+            else if (string.Equals(initialMacroScreen, "paladin-popular", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenMacroClassWorkspace(MacroBuilder.GetClassProfile("Паладин"), false, false);
+                ShowPopularMacrosPanel(true);
+            }
         }
 
         private void BuildMacroClassPickerScreen(int viewTop, int viewH)
@@ -2765,7 +2782,7 @@ namespace WowAddonCleanerSuite
 
                 var lblMeta = new Label
                 {
-                    Text = string.Format("{0} заклинаний  •  4 пресета", profile.Spells.Count),
+                    Text = string.Format("{0} умений  •  {1} частых макросов", profile.Spells.Count, PopularMacrosCatalog.GetForClass(profile.Name).Count),
                     Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
                     ForeColor = WowPalette.GoldMuted,
                     BackColor = Color.Transparent,
@@ -2831,15 +2848,15 @@ namespace WowAddonCleanerSuite
             WowPanel pnlToolbar = CreateCard(0, 0, innerW, S(44), false, WowPalette.AmberGold);
             pnlMacroWorkspace.Controls.Add(pnlToolbar);
 
-            WowButton btnBackClasses = CreateButton("← Выбор класса", S(8), S(7), S(136), S(30), WowButtonStyle.DarkIron);
-            btnBackClasses.Font = new Font("Segoe UI", 8.9f, FontStyle.Bold);
+            WowButton btnBackClasses = CreateButton("← Классы", S(8), S(7), S(96), S(30), WowButtonStyle.DarkIron);
+            btnBackClasses.Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
             btnBackClasses.Click += delegate { ShowMacroClassPicker(); };
             pnlToolbar.Controls.Add(btnBackClasses);
 
             picWorkspaceClassIcon = new DoubleBufferedPanel
             {
                 BackColor = Color.Transparent,
-                Location = new Point(S(154), S(6)),
+                Location = new Point(S(112), S(6)),
                 Size = new Size(S(32), S(32))
             };
             picWorkspaceClassIcon.Paint += delegate(object s, PaintEventArgs pe)
@@ -2854,24 +2871,37 @@ namespace WowAddonCleanerSuite
 
             lblWorkspaceClass = new Label
             {
-                Text = "Класс: Паладин",
+                Text = "Паладин",
                 Font = new Font("Georgia", 10.6f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Location = new Point(S(192), S(8)),
-                Size = new Size(S(216), S(28))
+                Location = new Point(S(150), S(8)),
+                Size = new Size(S(154), S(28))
             };
             pnlToolbar.Controls.Add(lblWorkspaceClass);
 
-            btnSpellViewIcons = CreateButton("Книга (иконки)", S(414), S(7), S(124), S(30), WowButtonStyle.AmberGold);
+            btnPopularMacros = CreateButton("★ Частые макросы", S(310), S(6), S(168), S(32), WowButtonStyle.Emerald);
+            btnPopularMacros.Font = new Font("Segoe UI", 8.9f, FontStyle.Bold);
+            btnPopularMacros.Click += delegate { ShowPopularMacrosPanel(!isShowingPopularMacros); };
+            pnlToolbar.Controls.Add(btnPopularMacros);
+
+            btnSpellViewIcons = CreateButton("Книга", S(486), S(7), S(78), S(30), WowButtonStyle.AmberGold);
             btnSpellViewIcons.Font = new Font("Segoe UI", 8.7f, FontStyle.Bold);
-            btnSpellViewIcons.Click += delegate { SetSpellbookViewMode(false); };
+            btnSpellViewIcons.Click += delegate
+            {
+                if (isShowingPopularMacros) ShowPopularMacrosPanel(false);
+                SetSpellbookViewMode(false);
+            };
             pnlToolbar.Controls.Add(btnSpellViewIcons);
 
-            btnSpellViewList = CreateButton("Списком", S(544), S(7), S(96), S(30), WowButtonStyle.DarkIron);
+            btnSpellViewList = CreateButton("Список", S(570), S(7), S(78), S(30), WowButtonStyle.DarkIron);
             btnSpellViewList.Font = new Font("Segoe UI", 8.7f, FontStyle.Bold);
-            btnSpellViewList.Click += delegate { SetSpellbookViewMode(true); };
+            btnSpellViewList.Click += delegate
+            {
+                if (isShowingPopularMacros) ShowPopularMacrosPanel(false);
+                SetSpellbookViewMode(true);
+            };
             pnlToolbar.Controls.Add(btnSpellViewList);
 
             lblSpellInsertTarget = new Label
@@ -2881,8 +2911,8 @@ namespace WowAddonCleanerSuite
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleRight,
-                Location = new Point(S(648), S(10)),
-                Size = new Size(S(62), S(24))
+                Location = new Point(S(652), S(10)),
+                Size = new Size(S(56), S(24))
             };
             pnlToolbar.Controls.Add(lblSpellInsertTarget);
 
@@ -2892,8 +2922,8 @@ namespace WowAddonCleanerSuite
                 BackColor = ColInput,
                 ForeColor = ColText,
                 FlatStyle = FlatStyle.Flat,
-                Location = new Point(S(714), S(9)),
-                Size = new Size(S(300), S(26))
+                Location = new Point(S(712), S(9)),
+                Size = new Size(S(304), S(26))
             };
             cmbSpellInsertTarget.Items.Add("Основной спелл / в Кастсеквенс");
             cmbSpellInsertTarget.Items.Add("В слот с Модом 1");
@@ -2973,9 +3003,333 @@ namespace WowAddonCleanerSuite
             pnlMacroWorkspace.Controls.Add(pnlMacroResultCol);
             BuildMacroResultColumn();
 
+            // Alternate view: Popular Macros Catalog & Circumstances
+            BuildPopularMacrosPanel(colY, colH);
+
             WireMacroRebuildEvents();
             LayoutMacroWorkspaceColumns();
             RebuildMacroOutput();
+        }
+
+        private void BuildPopularMacrosPanel(int colY, int colH)
+        {
+            pnlPopularMacros = new DoubleBufferedPanel
+            {
+                BackColor = Color.Transparent,
+                Visible = false,
+                Location = new Point(0, colY),
+                Size = new Size(innerW, colH)
+            };
+            pnlMacroWorkspace.Controls.Add(pnlPopularMacros);
+
+            WowPanel pnlPopLeft = CreateCard(0, 0, S(420), colH, true, WowPalette.CopperFlame);
+            pnlPopularMacros.Controls.Add(pnlPopLeft);
+
+            lblPopListHeader = new Label
+            {
+                Text = "Частые макросы класса",
+                Font = new Font("Georgia", 10.6f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(10)),
+                Size = new Size(S(396), S(22))
+            };
+            pnlPopLeft.Controls.Add(lblPopListHeader);
+
+            pnlPopLeft.Controls.Add(new Label
+            {
+                Text = "Выберите макрос — справа готовый код и обстоятельства применения",
+                Font = new Font("Segoe UI", 8.1f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(12), S(33)),
+                Size = new Size(S(396), S(16))
+            });
+
+            lstPopularMacros = new ListBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                DrawMode = DrawMode.OwnerDrawFixed,
+                ItemHeight = S(58),
+                IntegralHeight = false,
+                Location = new Point(S(12), S(54)),
+                Size = new Size(S(396), S(468))
+            };
+            lstPopularMacros.DrawItem += LstPopularMacros_DrawItem;
+            lstPopularMacros.SelectedIndexChanged += delegate { OnPopularMacroSelected(); };
+            pnlPopLeft.Controls.Add(lstPopularMacros);
+
+            WowPanel pnlPopRight = CreateCard(S(434), 0, S(590), colH, true, WowPalette.AmberGold);
+            pnlPopularMacros.Controls.Add(pnlPopRight);
+
+            int rw = S(562);
+
+            lblPopDetailTitle = new Label
+            {
+                Text = "Макрос",
+                Font = new Font("Georgia", 11.4f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(14), S(10)),
+                Size = new Size(S(358), S(24))
+            };
+            pnlPopRight.Controls.Add(lblPopDetailTitle);
+
+            lblPopVerifyBadge = new Label
+            {
+                Text = "✓ Проверен",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = ColGood,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleRight,
+                Location = new Point(S(374), S(10)),
+                Size = new Size(S(202), S(24))
+            };
+            pnlPopRight.Controls.Add(lblPopVerifyBadge);
+
+            pnlPopRight.Controls.Add(new Label
+            {
+                Text = "Готовый макрос (для /m или записи в игру):",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(14), S(38)),
+                Size = new Size(rw, S(17))
+            });
+
+            txtPopCode = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 9.2f, FontStyle.Regular),
+                Location = new Point(S(14), S(57)),
+                Size = new Size(rw, S(100)),
+                TabStop = false
+            };
+            pnlPopRight.Controls.Add(txtPopCode);
+
+            pnlPopRight.Controls.Add(new Label
+            {
+                Text = "Когда и при каких обстоятельствах используется:",
+                Font = new Font("Segoe UI", 8.7f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(14), S(164)),
+                Size = new Size(rw, S(18))
+            });
+
+            txtPopCircumstances = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = Color.FromArgb(24, 21, 18),
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 8.7f, FontStyle.Regular),
+                Location = new Point(S(14), S(184)),
+                Size = new Size(rw, S(142)),
+                TabStop = false
+            };
+            pnlPopRight.Controls.Add(txtPopCircumstances);
+
+            pnlPopRight.Controls.Add(new Label
+            {
+                Text = "Как сработает в игре:",
+                Font = new Font("Segoe UI", 8.7f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(14), S(333)),
+                Size = new Size(rw, S(18))
+            });
+
+            txtPopHowItWorks = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = Color.FromArgb(24, 21, 18),
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                Location = new Point(S(14), S(353)),
+                Size = new Size(rw, S(96)),
+                TabStop = false
+            };
+            pnlPopRight.Controls.Add(txtPopHowItWorks);
+
+            WowButton btnPopCopy = CreateButton("Скопировать макрос", S(14), S(462), S(182), S(36), WowButtonStyle.AmberGold);
+            btnPopCopy.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
+            btnPopCopy.Click += delegate
+            {
+                string txt = txtPopCode.Text;
+                if (string.IsNullOrWhiteSpace(txt)) return;
+                try
+                {
+                    Clipboard.SetText(txt);
+                    lblPopStatus.ForeColor = ColGood;
+                    lblPopStatus.Text = "Скопировано! В WoW нажмите /m и вставьте Ctrl+V.";
+                }
+                catch (Exception ex)
+                {
+                    lblPopStatus.ForeColor = ColErr;
+                    lblPopStatus.Text = "Ошибка буфера: " + ex.Message;
+                }
+            };
+            pnlPopRight.Controls.Add(btnPopCopy);
+
+            WowButton btnPopWriteWow = CreateButton("Записать в WoW", S(204), S(462), S(178), S(36), WowButtonStyle.Emerald);
+            btnPopWriteWow.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
+            btnPopWriteWow.Click += BtnPopWriteWow_Click;
+            pnlPopRight.Controls.Add(btnPopWriteWow);
+
+            WowButton btnPopBackBuilder = CreateButton("← В конструктор", S(390), S(462), S(186), S(36), WowButtonStyle.DarkIron);
+            btnPopBackBuilder.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
+            btnPopBackBuilder.Click += delegate { ShowPopularMacrosPanel(false); };
+            pnlPopRight.Controls.Add(btnPopBackBuilder);
+
+            lblPopStatus = new Label
+            {
+                Text = string.Empty,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = ColGood,
+                BackColor = Color.Transparent,
+                Location = new Point(S(14), S(504)),
+                Size = new Size(rw, S(22))
+            };
+            pnlPopRight.Controls.Add(lblPopStatus);
+        }
+
+        private void ShowPopularMacrosPanel(bool show)
+        {
+            isShowingPopularMacros = show && (selectedClassProfile != null);
+
+            if (isShowingPopularMacros)
+            {
+                pnlSpellbookCol.Visible = false;
+                pnlMacroBuildCol.Visible = false;
+                pnlMacroResultCol.Visible = false;
+                pnlPopularMacros.Visible = true;
+                btnPopularMacros.Text = "← В конструктор";
+                btnPopularMacros.ButtonStyle = WowButtonStyle.AmberGold;
+                btnPopularMacros.Invalidate();
+                PopulatePopularMacrosForClass(selectedClassProfile);
+            }
+            else
+            {
+                pnlPopularMacros.Visible = false;
+                pnlMacroBuildCol.Visible = true;
+                pnlMacroResultCol.Visible = true;
+                if (btnPopularMacros != null)
+                {
+                    btnPopularMacros.Text = "★ Частые макросы";
+                    btnPopularMacros.ButtonStyle = WowButtonStyle.Emerald;
+                    btnPopularMacros.Invalidate();
+                }
+                LayoutMacroWorkspaceColumns();
+            }
+        }
+
+        private void PopulatePopularMacrosForClass(WowClassProfile profile)
+        {
+            if (profile == null) return;
+            lblPopListHeader.Text = "Частые макросы: " + profile.Name;
+            lblPopListHeader.ForeColor = profile.ClassColor;
+
+            currentPopularMacros = PopularMacrosCatalog.GetForClass(profile.Name);
+            lstPopularMacros.BeginUpdate();
+            lstPopularMacros.Items.Clear();
+            for (int i = 0; i < currentPopularMacros.Count; i++)
+            {
+                lstPopularMacros.Items.Add(currentPopularMacros[i]);
+            }
+            lstPopularMacros.EndUpdate();
+            lblPopStatus.Text = string.Empty;
+
+            if (lstPopularMacros.Items.Count > 0)
+            {
+                lstPopularMacros.SelectedIndex = 0;
+            }
+        }
+
+        private void LstPopularMacros_DrawItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= lstPopularMacros.Items.Count) return;
+            var item = lstPopularMacros.Items[e.Index] as PopularMacroEntry;
+            if (item == null) return;
+
+            bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+            Color bg = selected ? Color.FromArgb(62, 50, 34) : ((e.Index % 2 == 0) ? ColInput : Color.FromArgb(28, 25, 22));
+            using (var br = new SolidBrush(bg))
+            {
+                e.Graphics.FillRectangle(br, e.Bounds);
+            }
+
+            using (var pen = new Pen(Color.FromArgb(46, 38, 28)))
+            {
+                e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            }
+
+            string cat = "[" + item.Category + "]";
+            string lenTxt = string.Format("{0}/255", item.MacroText.Length);
+
+            using (var catFont = new Font("Segoe UI", 7.8f, FontStyle.Bold))
+            using (var titleFont = new Font("Segoe UI", 8.8f, FontStyle.Bold))
+            using (var sumFont = new Font("Segoe UI", 8.0f, FontStyle.Regular))
+            using (var lenFont = new Font("Segoe UI", 7.6f, FontStyle.Regular))
+            using (var catBrush = new SolidBrush(WowPalette.AmberGold))
+            using (var titleBrush = new SolidBrush(selected ? ColGold : ColText))
+            using (var sumBrush = new SolidBrush(ColMuted))
+            {
+                var catRect = new Rectangle(e.Bounds.X + S(8), e.Bounds.Y + S(6), S(106), S(18));
+                var titleRect = new Rectangle(e.Bounds.X + S(116), e.Bounds.Y + S(6), e.Bounds.Width - S(168), S(18));
+                var lenRect = new Rectangle(e.Bounds.Right - S(50), e.Bounds.Y + S(6), S(44), S(18));
+                var sumRect = new Rectangle(e.Bounds.X + S(8), e.Bounds.Y + S(29), e.Bounds.Width - S(16), S(20));
+
+                var sfNoWrap = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+                var sfRight = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap };
+
+                e.Graphics.DrawString(cat, catFont, catBrush, catRect, sfNoWrap);
+                e.Graphics.DrawString(item.Title, titleFont, titleBrush, titleRect, sfNoWrap);
+                e.Graphics.DrawString(lenTxt, lenFont, sumBrush, lenRect, sfRight);
+                e.Graphics.DrawString(item.ShortSummary, sumFont, sumBrush, sumRect, sfNoWrap);
+            }
+
+            if (selected) e.DrawFocusRectangle();
+        }
+
+        private void OnPopularMacroSelected()
+        {
+            int idx = lstPopularMacros.SelectedIndex;
+            if (idx < 0 || idx >= currentPopularMacros.Count) return;
+            PopularMacroEntry entry = currentPopularMacros[idx];
+
+            lblPopDetailTitle.Text = entry.Title;
+            txtPopCode.Text = entry.MacroText.Replace("\n", "\r\n");
+            txtPopCircumstances.Text = entry.Circumstances.Replace("\n", "\r\n");
+            txtPopHowItWorks.Text = entry.HowItWorks.Replace("\n", "\r\n");
+
+            string err;
+            bool ok = PopularMacrosCatalog.ValidateMacro(entry, out err);
+            lblPopVerifyBadge.ForeColor = ok ? ColGood : ColErr;
+            lblPopVerifyBadge.Text = ok
+                ? string.Format("✓ Проверен • {0} / 255", entry.MacroText.Length)
+                : ("Ошибка: " + err);
+            lblPopStatus.Text = string.Empty;
+        }
+
+        private void BtnPopWriteWow_Click(object sender, EventArgs e)
+        {
+            int idx = lstPopularMacros.SelectedIndex;
+            if (idx < 0 || idx >= currentPopularMacros.Count) return;
+            PopularMacroEntry entry = currentPopularMacros[idx];
+            WriteNamedMacroToSelectedTarget(entry.MacroName, entry.MacroText, lblPopStatus);
         }
 
         private void BuildMacroBuilderColumn()
@@ -3885,6 +4239,7 @@ namespace WowAddonCleanerSuite
             selectedSpellKey = null;
 
             bool hasClass = (profile != null);
+            btnPopularMacros.Visible = hasClass;
             btnSpellViewIcons.Visible = hasClass;
             btnSpellViewList.Visible = hasClass;
             lblSpellInsertTarget.Visible = hasClass;
@@ -3893,19 +4248,22 @@ namespace WowAddonCleanerSuite
 
             if (hasClass)
             {
-                lblWorkspaceClass.Location = new Point(S(192), S(8));
-                lblWorkspaceClass.Text = "Класс: " + profile.Name;
+                lblWorkspaceClass.Location = new Point(S(150), S(8));
+                lblWorkspaceClass.Size = new Size(S(154), S(28));
+                lblWorkspaceClass.Text = profile.Name;
                 lblWorkspaceClass.ForeColor = profile.ClassColor;
                 PopulateSpellbookControls(profile);
                 SetSpellbookViewMode(startInListMode);
             }
             else
             {
-                lblWorkspaceClass.Location = new Point(S(156), S(8));
+                lblWorkspaceClass.Location = new Point(S(112), S(8));
+                lblWorkspaceClass.Size = new Size(S(360), S(28));
                 lblWorkspaceClass.Text = "Кастомный макрос (своё заклинание)";
                 lblWorkspaceClass.ForeColor = ColGold;
             }
 
+            ShowPopularMacrosPanel(false);
             LayoutMacroWorkspaceColumns();
             RefreshClassPresetButtons();
 
@@ -4441,6 +4799,11 @@ namespace WowAddonCleanerSuite
 
         private void BtnMacroWriteWow_Click(object sender, EventArgs e)
         {
+            WriteNamedMacroToSelectedTarget(txtMacroSaveName.Text, txtMacroOutput.Text, lblMacroCopyStatus);
+        }
+
+        private void WriteNamedMacroToSelectedTarget(string macroName, string macroBody, Label statusLabel)
+        {
             if (macroSaveTargets.Count == 0 || cmbMacroSaveTarget.SelectedIndex < 0)
             {
                 MessageBox.Show(this, "Аккаунты/персонажи WoW не найдены (нужна папка WTF\\Account).", "Нет цели записи", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -4460,14 +4823,17 @@ namespace WowAddonCleanerSuite
             {
                 bool updated;
                 string bakPath;
-                MacroFileStore.SaveMacroToFile(target.CacheFilePath, txtMacroSaveName.Text, txtMacroOutput.Text, target.IsCharacter, out updated, out bakPath);
-                lblMacroCopyStatus.ForeColor = ColGood;
-                lblMacroCopyStatus.Text = updated
-                    ? string.Format("Макрос «{0}» обновлён в игре!", txtMacroSaveName.Text)
-                    : string.Format("Макрос «{0}» добавлен в игру!", txtMacroSaveName.Text);
+                MacroFileStore.SaveMacroToFile(target.CacheFilePath, macroName, macroBody, target.IsCharacter, out updated, out bakPath);
+                if (statusLabel != null)
+                {
+                    statusLabel.ForeColor = ColGood;
+                    statusLabel.Text = updated
+                        ? string.Format("Макрос «{0}» обновлён в игре!", macroName)
+                        : string.Format("Макрос «{0}» добавлен в игру!", macroName);
+                }
                 MessageBox.Show(this,
                     string.Format("Макрос «{0}» успешно {1} в:\n{2}{3}\n\nЗапустите игру и откройте /m.",
-                        txtMacroSaveName.Text.Trim(), updated ? "обновлён" : "добавлен", target.CacheFilePath,
+                        (macroName ?? string.Empty).Trim(), updated ? "обновлён" : "добавлен", target.CacheFilePath,
                         !string.IsNullOrEmpty(bakPath) ? ("\n\nБэкап файла:\n" + bakPath) : ""),
                     "Записано в WoW", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }

@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Близкие Тралла")]
 [assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, шрифты и кириллица, калькулятор макросов, твикер FPS/CVar/WTF, HD-иконки и кликер")]
 [assembly: AssemblyProduct("Близкие Тралла")]
-[assembly: AssemblyVersion("1.3.1.0")]
-[assembly: AssemblyFileVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace WowAddonCleanerSuite
 {
@@ -71,6 +71,7 @@ namespace WowAddonCleanerSuite
                         else if (v == "macros") { initialView = AppView.Macros; initialMacroScreen = null; }
                         else if (v == "macros-paladin") { initialView = AppView.Macros; initialMacroScreen = "paladin"; }
                         else if (v == "macros-paladin-list") { initialView = AppView.Macros; initialMacroScreen = "paladin-list"; }
+                        else if (v == "macros-paladin-popular") { initialView = AppView.Macros; initialMacroScreen = "paladin-popular"; }
                         else if (v == "macros-seq") { initialView = AppView.Macros; initialMacroScreen = "seq"; }
                         else if (v == "tweaks") { initialView = AppView.Tweaks; initialSubTab = 0; }
                         else if (v == "maintenance") { initialView = AppView.Tweaks; initialSubTab = 1; }
@@ -313,6 +314,12 @@ namespace WowAddonCleanerSuite
                     ": MacroBuilder (mouseover={0}, modRank={1}, combo={2}, castSeq={3}, spellbook9={4}, seqLen={5})",
                     m1Ok, m2Ok, m3Ok, seqOk, presetsOk, mSeq.CharCount));
                 if (!macroOk) allPass = false;
+
+                int popCount;
+                string popErr;
+                bool popOk = PopularMacrosCatalog.ValidateAll(out popCount, out popErr) && popCount == 63 && string.IsNullOrEmpty(popErr);
+                log.Add((popOk ? "PASS" : "FAIL") + string.Format(": PopularMacrosCatalog.ValidateAll() (count={0}, err={1})", popCount, popErr ?? ""));
+                if (!popOk) allPass = false;
 
                 // 2c. BlpDecoder synthetic BLP2 + real file check
                 byte[] synBlp = new byte[148 + 1024 + 64];
