@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Близкие Тралла")]
 [assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, шрифты и кириллица, калькулятор макросов, твикер FPS/CVar/WTF, HD-иконки и кликер")]
 [assembly: AssemblyProduct("Близкие Тралла")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 namespace WowAddonCleanerSuite
 {
@@ -26,7 +26,8 @@ namespace WowAddonCleanerSuite
         Macros,
         Tweaks,
         Icons,
-        Clicker
+        Clicker,
+        WritRoute
     }
 
     internal static class Program
@@ -77,6 +78,7 @@ namespace WowAddonCleanerSuite
                         else if (v == "maintenance") { initialView = AppView.Tweaks; initialSubTab = 1; }
                         else if (v == "icons") initialView = AppView.Icons;
                         else if (v == "clicker") initialView = AppView.Clicker;
+                        else if (v == "writroute") initialView = AppView.WritRoute;
                         else initialView = AppView.Home;
                     }
                     else if (arg.StartsWith("--tab=", StringComparison.OrdinalIgnoreCase))
@@ -637,6 +639,38 @@ namespace WowAddonCleanerSuite
                     ": v1.2.0 Tweaks (settings={0}, cvar={1}, junk={2}, orphan={3}, wtfZip={4}, clientFont={5}, resetSlugSafe={6}, macroFile={7})",
                     settingsOk, cvarRestoreOk, junkOk, orphanOk, wtfSnapOk, cfApplyOk, cfResetOk, mStoreOk));
                 if (!v120Ok) allPass = false;
+
+                // 7. WritRouteAddonEngine embedded ZIP install, AddOns.txt toggle & uninstall tests
+                string wrRoot = Path.Combine(tempRoot, "WritRouteWow");
+                string wrAo = Path.Combine(Path.Combine(wrRoot, "Interface"), "AddOns");
+                Directory.CreateDirectory(wrAo);
+                string wrChar1Dir = Path.Combine(Path.Combine(Path.Combine(Path.Combine(wrRoot, "WTF"), "Account"), "ACC#1"), "93");
+                string c1Path = Path.Combine(Path.Combine(wrChar1Dir, "CharOne"), "AddOns.txt");
+                string c2Path = Path.Combine(Path.Combine(wrChar1Dir, "CharTwo"), "AddOns.txt");
+                Directory.CreateDirectory(Path.GetDirectoryName(c1Path));
+                Directory.CreateDirectory(Path.GetDirectoryName(c2Path));
+                File.WriteAllText(c1Path, "SomeAddon: enabled\r\nOrgrimmarWritRoute: disabled\r\n", new UTF8Encoding(false));
+                File.WriteAllText(c2Path, "SomeAddon: enabled\r\n", new UTF8Encoding(false));
+
+                int wrFiles = WritRouteAddonEngine.InstallOrUpdateBundledAddon(wrRoot, true);
+                bool wrInstalledOk = wrFiles >= 9 &&
+                                     File.Exists(Path.Combine(Path.Combine(wrAo, "OrgrimmarWritRoute"), "OrgrimmarWritRoute.toc")) &&
+                                     File.Exists(Path.Combine(Path.Combine(wrAo, "OrgrimmarWritRoute"), "QuickGuide.lua"));
+                WritRouteAddonStatus wrStAll = WritRouteAddonEngine.GetStatus(wrRoot);
+                bool wrAllOn = wrStAll.IsInstalled && !wrStAll.NeedsUpdate && wrStAll.EnabledCharsCount == 2 && wrStAll.TotalCharsCount == 2;
+
+                int disCnt = WritRouteAddonEngine.SetAddonEnabled(wrRoot, WritRouteAddonEngine.AddonFolderName, false, null);
+                int enOneCnt = WritRouteAddonEngine.SetAddonEnabled(wrRoot, WritRouteAddonEngine.AddonFolderName, true, c1Path);
+                WritRouteAddonStatus wrStMix = WritRouteAddonEngine.GetStatus(wrRoot);
+                bool wrToggleOk = disCnt == 2 && enOneCnt == 1 && wrStMix.EnabledCharsCount == 1 && wrStMix.TotalCharsCount == 2;
+
+                bool wrUninstOk = WritRouteAddonEngine.UninstallAddon(wrRoot) &&
+                                  !Directory.Exists(Path.Combine(wrAo, "OrgrimmarWritRoute"));
+                bool wrAllOk = wrInstalledOk && wrAllOn && wrToggleOk && wrUninstOk;
+                log.Add((wrAllOk ? "PASS" : "FAIL") + string.Format(
+                    ": WritRouteAddonEngine (install={0}, allOn={1}, toggle={2}, uninstall={3})",
+                    wrInstalledOk, wrAllOn, wrToggleOk, wrUninstOk));
+                if (!wrAllOk) allPass = false;
             }
             catch (Exception ex)
             {

@@ -73,7 +73,9 @@ namespace WowAddonCleanerSuite
         private Panel pnlViewTweaks;
         private Panel pnlViewIcons;
         private Panel pnlViewClicker;
+        private Panel pnlViewWritRoute;
         private Label lblHomeClickerState;
+        private Label lblHomeWritStatus;
 
         // View 1: Addon Cleaner
         private bool addonsInitialized;
@@ -316,6 +318,28 @@ namespace WowAddonCleanerSuite
         private int clickCaptureSecondsLeft;
         private bool hotkeyWasDown;
 
+        // View 7: Guild Addon Manager (OrgrimmarWritRoute)
+        private bool writRouteInitialized;
+        private bool writRouteBusy;
+        private ComboBox cmbWritWowDir;
+        private WowButton btnWritBrowse;
+        private WowButton btnWritRefresh;
+        private Label lblWritStatus;
+        private Label lblWritCharsSummary;
+        private WowButton btnWritInstall;
+        private WowButton btnWritUninstall;
+        private ComboBox cmbWritChar;
+        private WowButton btnWritEnable;
+        private WowButton btnWritDisable;
+        private TextBox txtWritGuide;
+        private Label lblAucStatus;
+        private WowButton btnAucInstall;
+        private WowProgressBar pbWritAuc;
+        private Label lblTomTomStatus;
+        private WowButton btnTomTom;
+        private WritRouteAddonStatus lastWritStatus;
+        private CancellationTokenSource writAucCts;
+
         // App auto-update state
         private AppUpdateInfo latestAppUpdate;
         private bool isAppUpdating;
@@ -521,6 +545,7 @@ namespace WowAddonCleanerSuite
             pnlViewTweaks = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
             pnlViewIcons = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
             pnlViewClicker = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
+            pnlViewWritRoute = new Panel { BackColor = ColBg, Dock = DockStyle.Fill, Visible = false };
 
             pnlBody.Controls.Add(pnlHome);
             pnlBody.Controls.Add(pnlViewAddons);
@@ -529,6 +554,7 @@ namespace WowAddonCleanerSuite
             pnlBody.Controls.Add(pnlViewTweaks);
             pnlBody.Controls.Add(pnlViewIcons);
             pnlBody.Controls.Add(pnlViewClicker);
+            pnlBody.Controls.Add(pnlViewWritRoute);
 
             BuildHomeView();
             BuildCleanerView();
@@ -537,6 +563,7 @@ namespace WowAddonCleanerSuite
             BuildTweaksView();
             BuildIconsView();
             BuildClickerView();
+            BuildWritRouteView();
 
             this.ClientSize = new Size(totalW, headerH + bodyH);
             this.ResumeLayout(false);
@@ -675,6 +702,7 @@ namespace WowAddonCleanerSuite
             else if (activeView == AppView.Tweaks) this.Text = "Близкие Тралла — FPS, CVar и Бэкап WTF";
             else if (activeView == AppView.Icons) this.Text = "Близкие Тралла — HD-иконки (256x256)";
             else if (activeView == AppView.Clicker) this.Text = "Близкие Тралла — Фоновый Enter-кликер";
+            else if (activeView == AppView.WritRoute) this.Text = "Близкие Тралла — Маршрут торговцев (OrgrimmarWritRoute)";
         }
 
         private void NavigateTo(AppView view, bool triggerLazyInit)
@@ -687,6 +715,7 @@ namespace WowAddonCleanerSuite
             pnlViewTweaks.Visible = (view == AppView.Tweaks);
             pnlViewIcons.Visible = (view == AppView.Icons);
             pnlViewClicker.Visible = (view == AppView.Clicker);
+            pnlViewWritRoute.Visible = (view == AppView.WritRoute);
 
             UpdateHeaderLayout();
 
@@ -723,49 +752,55 @@ namespace WowAddonCleanerSuite
             {
                 EnsureClickerInitializedAsync();
             }
+            else if (activeView == AppView.WritRoute)
+            {
+                EnsureWritRouteInitializedAsync();
+            }
         }
 
-        // ==================== HOME HUB (3x2 = 6 CARDS) ====================
+        // ==================== HOME HUB (3x2 + WRIT ROUTE BANNER) ====================
         private void BuildHomeView()
         {
             var lblHero = new Label
             {
                 Text = "<Близкие Тралла>",
-                Font = new Font("Georgia", 23f, FontStyle.Bold),
+                Font = new Font("Georgia", 21.5f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(pad, S(16)),
-                Size = new Size(innerW, S(44))
+                Location = new Point(pad, S(10)),
+                Size = new Size(innerW, S(40))
             };
             pnlHome.Controls.Add(lblHero);
 
             var lblSubHero = new Label
             {
                 Text = "Гильдейский лаунчер утилит для World of Warcraft Forever — выберите раздел",
-                Font = new Font("Segoe UI", 10f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 9.6f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(pad, S(62)),
-                Size = new Size(innerW, S(24))
+                Location = new Point(pad, S(50)),
+                Size = new Size(innerW, S(22))
             };
             pnlHome.Controls.Add(lblSubHero);
 
             int gapX = S(20);
-            int gapY = S(18);
+            int gapY = S(12);
             int cardW = S(328); // 3 * 328 + 2 * 20 = 1024 = innerW
-            int cardH = S(222);
+            int cardH = S(186);
             int startX = pad;
-            int row1Y = S(98);
+            int row1Y = S(80);
             int row2Y = row1Y + cardH + gapY;
+            int bannerY = row2Y + cardH + gapY;
+            int bannerH = S(92);
 
             // Row 1
             pnlHome.Controls.Add(CreateLauncherCard(
                 startX, row1Y, cardW, cardH,
                 WowPalette.HordeCrimson, WowIconKind.AddonsShield,
                 "АДДОНЫ", "Очистка аддонов",
-                "Поиск дублей (-main), конфликтов по хукам и /командам, схожих функций и лишних локалей.",
+                "Поиск дублей (-main), конфликтов и схожих функций.",
                 "• Бэкап и откат в 1 клик",
                 "Открыть очистку →", WowButtonStyle.HordeCrimson,
                 delegate { NavigateTo(AppView.Addons, true); },
@@ -775,8 +810,8 @@ namespace WowAddonCleanerSuite
                 startX + cardW + gapX, row1Y, cardW, cardH,
                 WowPalette.ArcaneViolet, WowIconKind.CyrillicRune,
                 "ШРИФТЫ • □□□", "Шрифты и кириллица",
-                "Убирает квадратики в аддонах и позволяет поставить единый шрифт для всего клиента с превью.",
-                "• ARIALN и точечный откат",
+                "Убирает квадратики в аддонах, спецсимволы и ставит единый шрифт.",
+                "• ARIALN, символы и откат",
                 "Открыть шрифты →", WowButtonStyle.Arcane,
                 delegate { NavigateTo(AppView.Fonts, true); },
                 null));
@@ -785,8 +820,8 @@ namespace WowAddonCleanerSuite
                 startX + (cardW + gapX) * 2, row1Y, cardW, cardH,
                 WowPalette.AmberGold, WowIconKind.MacroScroll,
                 "9 КЛАССОВ • СЕРИИ • КНИГА", "Калькулятор макросов",
-                "Выбор класса, Книга заклинаний (иконки или список), кастсеквенс, маусовер + мод и запись в игру.",
-                "• Кастсеквенс + Иконки из WoW",
+                "Книга заклинаний, частые макросы, кастсеквенс и запись в игру.",
+                "• Кастсеквенс + 63 макроса",
                 "Открыть калькулятор →", WowButtonStyle.AmberGold,
                 delegate { NavigateTo(AppView.Macros, true); },
                 null));
@@ -796,7 +831,7 @@ namespace WowAddonCleanerSuite
                 startX, row2Y, cardW, cardH,
                 WowPalette.CopperFlame, WowIconKind.TweaksGear,
                 "ПРОИЗВОДИТЕЛЬНОСТЬ", "FPS, CVar и Бэкап WTF",
-                "Твики Config.wtf (FPS/фон/очередь заклинаний), чистка Cache/Logs/сирот и ZIP-бэкап WTF.",
+                "Твики Config.wtf (FPS/фон), чистка Cache/Logs и ZIP-бэкап WTF.",
                 "• Откат и снапшоты в ZIP",
                 "Открыть твикер →", WowButtonStyle.Copper,
                 delegate { NavigateTo(AppView.Tweaks, true); },
@@ -806,7 +841,7 @@ namespace WowAddonCleanerSuite
                 startX + cardW + gapX, row2Y, cardW, cardH,
                 WowPalette.SapphireTeal, WowIconKind.HdCrystal,
                 "ГРАФИКА 256×256", "HD-иконки Forever",
-                "Скачивает и ставит чёткие 256×256 иконки forever-icons (чёрная или рамка Blizzard) без правки аддонов.",
+                "Чёткие 256×256 иконки forever-icons (чёрная или рамка Blizzard).",
                 "• Настройка текстур Config.wtf",
                 "Открыть установщик →", WowButtonStyle.Teal,
                 delegate { NavigateTo(AppView.Icons, true); },
@@ -816,21 +851,96 @@ namespace WowAddonCleanerSuite
                 startX + (cardW + gapX) * 2, row2Y, cardW, cardH,
                 WowPalette.FelEmerald, WowIconKind.ClickerKey,
                 "АВТОМАТИЗАЦИЯ", "Фоновый Enter-кликер",
-                "Отправляет Enter в окно WoW через PostMessageW в фоне (Alt-Tab) + сворачивание в трей.",
+                "Отправка Enter в окно WoW в фоне (Alt-Tab) + трей.",
                 "Остановлен  •  Клавиша: F8",
                 "Открыть кликер →", WowButtonStyle.Emerald,
                 delegate { NavigateTo(AppView.Clicker, true); },
                 delegate(Label metaLbl) { lblHomeClickerState = metaLbl; }));
 
+            // Featured full-width banner card for embedded OrgrimmarWritRoute addon
+            var writBanner = new WowPanel
+            {
+                UseCardFrame = true,
+                DrawCornerOrnaments = true,
+                DrawAccentBar = true,
+                AccentColor = WowPalette.GoldBright,
+                TopColor = Color.FromArgb(40, 32, 20),
+                BottomColor = WowPalette.CardBot,
+                DpiScale = dpiScale,
+                Location = new Point(startX, bannerY),
+                Size = new Size(innerW, bannerH),
+                Cursor = Cursors.Hand
+            };
+            var writSlotRect = new Rectangle(S(16), S(22), S(48), S(48));
+            writBanner.Paint += delegate(object s, PaintEventArgs e)
+            {
+                WowGraphics.DrawMedallion(e.Graphics, writSlotRect, WowIconKind.MacroScroll, WowPalette.AmberGold, writBanner.IsHovered, dpiScale);
+            };
+            int bx = S(78);
+            int bw = innerW - bx - S(300);
+            writBanner.Controls.Add(new Label
+            {
+                Text = "ГИЛЬДЕЙСКИЙ АДДОН  •  РЕПУТАЦИЯ ТОРГОВЦЕВ  •  ВШИТ В .EXE",
+                Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
+                ForeColor = WowPalette.GoldMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(bx, S(12)),
+                Size = new Size(bw, S(16)),
+                Cursor = Cursors.Hand
+            });
+            writBanner.Controls.Add(new Label
+            {
+                Text = "Маршрут торговцев (OrgrimmarWritRoute v1.5.0)",
+                Font = new Font("Georgia", 11.2f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(bx, S(30)),
+                Size = new Size(bw, S(24)),
+                Cursor = Cursors.Hand
+            });
+            writBanner.Controls.Add(new Label
+            {
+                Text = "Пошаговый гайд (0→3: ящики, 3 заказа, маршрут), скуп на АХ, установка и Вкл/Выкл в WoW + зависимости.",
+                Font = new Font("Segoe UI", 8.7f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(bx, S(56)),
+                Size = new Size(bw, S(24)),
+                Cursor = Cursors.Hand
+            });
+            lblHomeWritStatus = new Label
+            {
+                Text = "Проверка клиента WoW...",
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleRight,
+                Location = new Point(innerW - S(296), S(14)),
+                Size = new Size(S(280), S(22)),
+                Cursor = Cursors.Hand
+            };
+            writBanner.Controls.Add(lblHomeWritStatus);
+
+            var btnOpenWrit = CreateButton("Управлять аддоном →", innerW - S(226), S(42), S(210), S(36), WowButtonStyle.AmberGold);
+            btnOpenWrit.Font = new Font("Segoe UI", 9.3f, FontStyle.Bold);
+            btnOpenWrit.Click += delegate { NavigateTo(AppView.WritRoute, true); };
+            writBanner.Controls.Add(btnOpenWrit);
+            writBanner.Click += delegate { NavigateTo(AppView.WritRoute, true); };
+            foreach (Control ch in writBanner.Controls)
+            {
+                if (ch != btnOpenWrit) ch.Click += delegate { NavigateTo(AppView.WritRoute, true); };
+            }
+            pnlHome.Controls.Add(writBanner);
+
             var lblHomeFoot = new Label
             {
                 Text = string.Format("Гильдия <Близкие Тралла>   •   v{0}   •   Мгновенный запуск   •   Автоматическое резервное копирование", AppUpdater.CurrentVersion),
-                Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
                 ForeColor = WowPalette.GoldMuted,
                 BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(pad, row2Y + cardH + S(16)),
-                Size = new Size(innerW, S(24))
+                Location = new Point(pad, bannerY + bannerH + S(10)),
+                Size = new Size(innerW, S(22))
             };
             pnlHome.Controls.Add(lblHomeFoot);
         }
@@ -6808,6 +6918,613 @@ namespace WowAddonCleanerSuite
             }
         }
 
+        // ==================== VIEW 7: GUILD ADDON MANAGER (OrgrimmarWritRoute) ====================
+        private void BuildWritRouteView()
+        {
+            int y = S(14);
+
+            pnlViewWritRoute.Controls.Add(new Label
+            {
+                Text = "Папка WoW:",
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                ForeColor = ColGold,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Location = new Point(pad, y + S(2)),
+                Size = new Size(S(102), S(28))
+            });
+
+            cmbWritWowDir = new ComboBox
+            {
+                BackColor = ColInput,
+                ForeColor = ColText,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(pad + S(106), y + S(1)),
+                Size = new Size(innerW - S(352), S(30))
+            };
+            cmbWritWowDir.SelectedIndexChanged += delegate
+            {
+                if (suppressClientSelectionChanged || !writRouteInitialized) return;
+                RefreshWritRouteStatus();
+            };
+            pnlViewWritRoute.Controls.Add(cmbWritWowDir);
+
+            btnWritBrowse = CreateButton("Обзор...", pad + innerW - S(236), y, S(108), S(32), WowButtonStyle.DarkIron);
+            btnWritBrowse.Click += BtnWritBrowse_Click;
+            pnlViewWritRoute.Controls.Add(btnWritBrowse);
+
+            btnWritRefresh = CreateButton("Обновить", pad + innerW - S(120), y, S(120), S(32), WowButtonStyle.Teal);
+            btnWritRefresh.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
+            btnWritRefresh.Click += delegate { RefreshWritRouteStatus(); };
+            pnlViewWritRoute.Controls.Add(btnWritRefresh);
+            y += S(44);
+
+            int leftW = S(580);
+            int rightX = pad + leftW + S(16);
+            int rightW = innerW - leftW - S(16);
+            int cardH = bodyH - y - S(16);
+
+            // Left Card: Core Bundled Addon + Enable/Disable + Step-by-step overview
+            WowPanel cardCore = CreateCard(pad, y, leftW, cardH, true, WowPalette.AmberGold);
+            int lw = leftW - S(32);
+            int ly = S(14);
+
+            cardCore.Controls.Add(new Label
+            {
+                Text = "Аддон: Маршрут торговцев (OrgrimmarWritRoute)",
+                Font = new Font("Georgia", 11.4f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(lw, S(26))
+            });
+            ly += S(30);
+
+            lblWritStatus = new Label
+            {
+                Text = "Проверка статуса аддона...",
+                Font = new Font("Segoe UI", 9.6f, FontStyle.Bold),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(lw, S(24))
+            };
+            cardCore.Controls.Add(lblWritStatus);
+            ly += S(24);
+
+            lblWritCharsSummary = new Label
+            {
+                Text = "Персонажи (AddOns.txt): проверка...",
+                Font = new Font("Segoe UI", 8.9f, FontStyle.Regular),
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(lw, S(22))
+            };
+            cardCore.Controls.Add(lblWritCharsSummary);
+            ly += S(30);
+
+            int halfBtn = (lw - S(12)) / 2;
+            btnWritInstall = CreateButton("Установить / Обновить v" + WritRouteAddonEngine.BundledVersion, S(16), ly, halfBtn + S(60), S(38), WowButtonStyle.Emerald);
+            btnWritInstall.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            btnWritInstall.Click += BtnWritInstall_Click;
+            cardCore.Controls.Add(btnWritInstall);
+
+            btnWritUninstall = CreateButton("Удалить аддон", S(16) + halfBtn + S(70), ly, halfBtn - S(60), S(38), WowButtonStyle.DarkIron);
+            btnWritUninstall.Click += BtnWritUninstall_Click;
+            cardCore.Controls.Add(btnWritUninstall);
+            ly += S(48);
+
+            cardCore.Controls.Add(new Label
+            {
+                Text = "Включение / выключение в WoW (AddOns.txt):",
+                Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(lw, S(22))
+            });
+            ly += S(24);
+
+            cmbWritChar = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = ColInput,
+                ForeColor = ColText,
+                FlatStyle = FlatStyle.Flat,
+                Location = new Point(S(16), ly),
+                Size = new Size(lw, S(30))
+            };
+            cmbWritChar.SelectedIndexChanged += delegate { UpdateWritToggleButtonsHint(); };
+            cardCore.Controls.Add(cmbWritChar);
+            ly += S(36);
+
+            btnWritEnable = CreateButton("Включить в WoW", S(16), ly, halfBtn, S(36), WowButtonStyle.Emerald);
+            btnWritEnable.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
+            btnWritEnable.Click += delegate { ToggleWritAddonInWow(true); };
+            cardCore.Controls.Add(btnWritEnable);
+
+            btnWritDisable = CreateButton("Выключить в WoW", S(16) + halfBtn + S(12), ly, halfBtn, S(36), WowButtonStyle.HordeCrimson);
+            btnWritDisable.Font = new Font("Segoe UI", 9.4f, FontStyle.Bold);
+            btnWritDisable.Click += delegate { ToggleWritAddonInWow(false); };
+            cardCore.Controls.Add(btnWritDisable);
+            ly += S(46);
+
+            cardCore.Controls.Add(new Label
+            {
+                Text = "Пошаговый гайд внутри аддона (/owr -> вкладка «0. Гайд»):",
+                Font = new Font("Segoe UI", 8.9f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ly),
+                Size = new Size(lw, S(20))
+            });
+            ly += S(22);
+
+            txtWritGuide = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = ColCard,
+                ForeColor = ColText,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
+                Location = new Point(S(16), ly),
+                Size = new Size(lw, Math.Max(S(110), cardH - ly - S(16))),
+                Text =
+                    "0) Первый ящик и бумажка в Степи: купите 1 ящик + наполнение, подойдите к АХ и проспамьте кнопку покупки (клик-клик-клик). Соберите и сдайте -> получите «Ярлык доставки» к Докими.\r\n" +
+                    "1) Квест у Докими (2 ящика): возьмите «Вы приняты!», купите 2 самых дешёвых ящика на АХ (проспамьте кнопку покупки).\r\n" +
+                    "2) 3 ближайших заказа («Особые доставки»): 3 простые точки прямо в Ясеневом лесу (Cowardly Peon x2, Grembly x1) — скупаются на АХ в 1 очередь.\r\n" +
+                    "3) Основной маршрут: жмите «Строим маршрут от Оргриммара ->» для массовой прокачки репутации (Калимдор -> ВК, порталы, нить на карте, авто-сдача).\r\n\r\n" +
+                    "Команды в чате: /owr (окно) • /owr ah (окно АХ) • /owr pack (макрос сборки ящиков)"
+            };
+            cardCore.Controls.Add(txtWritGuide);
+            pnlViewWritRoute.Controls.Add(cardCore);
+
+            // Right Card: Optional Dependencies & Helpers
+            WowPanel cardDeps = CreateCard(rightX, y, rightW, cardH, true, WowPalette.ArcaneViolet);
+            int rw = rightW - S(32);
+            int ry = S(14);
+
+            cardDeps.Controls.Add(new Label
+            {
+                Text = "Зависимости и помощники",
+                Font = new Font("Georgia", 11.4f, FontStyle.Bold),
+                ForeColor = ColGold,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(26))
+            });
+            ry += S(30);
+
+            cardDeps.Controls.Add(new Label
+            {
+                Text = "Обязательных зависимостей нет — «Маршрут торговцев» работает сам по себе.\nНиже — полезные дополнения (установка в 1 клик прямо в игру):",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(54))
+            });
+            ry += S(60);
+
+            // Auctionator block
+            cardDeps.Controls.Add(new Label
+            {
+                Text = "1. Auctionator (подсказка цен АХ до скана)",
+                Font = new Font("Segoe UI", 9.6f, FontStyle.Bold),
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(22))
+            });
+            ry += S(22);
+
+            lblAucStatus = new Label
+            {
+                Text = "Статус: проверка...",
+                Font = new Font("Segoe UI", 8.9f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(34))
+            };
+            cardDeps.Controls.Add(lblAucStatus);
+            ry += S(38);
+
+            btnAucInstall = CreateButton("Скачать и установить Auctionator", S(16), ry, rw, S(36), WowButtonStyle.Teal);
+            btnAucInstall.Font = new Font("Segoe UI", 9.3f, FontStyle.Bold);
+            btnAucInstall.Click += BtnAucInstall_Click;
+            cardDeps.Controls.Add(btnAucInstall);
+            ry += S(44);
+
+            pbWritAuc = new WowProgressBar
+            {
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(18)),
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0
+            };
+            cardDeps.Controls.Add(pbWritAuc);
+            ry += S(34);
+
+            // TomTom block
+            cardDeps.Controls.Add(new Label
+            {
+                Text = "2. TomTom (стрелка направления, опционально)",
+                Font = new Font("Segoe UI", 9.6f, FontStyle.Bold),
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(22))
+            });
+            ry += S(22);
+
+            lblTomTomStatus = new Label
+            {
+                Text = "Встроенная нить и метки на карте уже работают без TomTom.",
+                Font = new Font("Segoe UI", 8.8f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(38))
+            };
+            cardDeps.Controls.Add(lblTomTomStatus);
+            ry += S(42);
+
+            btnTomTom = CreateButton("Открыть TomTom на CurseForge", S(16), ry, rw, S(34), WowButtonStyle.DarkIron);
+            btnTomTom.Click += delegate
+            {
+                try { Process.Start(new ProcessStartInfo { FileName = WritRouteAddonEngine.TomTomCurseForgeUrl, UseShellExecute = true }); }
+                catch { }
+            };
+            cardDeps.Controls.Add(btnTomTom);
+            ry += S(48);
+
+            cardDeps.Controls.Add(new Label
+            {
+                Text = "Совет: если игра запущена во время установки/включения, введите /reload или перезайдите в меню выбора персонажей.",
+                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
+                ForeColor = ColMuted,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), Math.Max(ry, cardH - S(58))),
+                Size = new Size(rw, S(44))
+            });
+
+            pnlViewWritRoute.Controls.Add(cardDeps);
+        }
+
+        private async void EnsureWritRouteInitializedAsync()
+        {
+            if (writRouteInitialized)
+            {
+                RefreshWritRouteStatus();
+                return;
+            }
+            writRouteInitialized = true;
+
+            List<string> aoDirs = await GetOrDetectClientsAsync();
+            if (this.IsDisposed) return;
+
+            var wowRoots = new List<string>();
+            if (!string.IsNullOrEmpty(cachedWowDir) && Directory.Exists(cachedWowDir))
+            {
+                wowRoots.Add(cachedWowDir);
+            }
+            for (int i = 0; i < aoDirs.Count; i++)
+            {
+                string r = WritRouteAddonEngine.NormalizeWowRoot(aoDirs[i]);
+                if (!string.IsNullOrEmpty(r) && !wowRoots.Contains(r, StringComparer.OrdinalIgnoreCase))
+                {
+                    wowRoots.Add(r);
+                }
+            }
+
+            suppressClientSelectionChanged = true;
+            cmbWritWowDir.BeginUpdate();
+            cmbWritWowDir.Items.Clear();
+            for (int i = 0; i < wowRoots.Count; i++)
+            {
+                cmbWritWowDir.Items.Add(wowRoots[i]);
+            }
+            if (cmbWritWowDir.Items.Count > 0) cmbWritWowDir.SelectedIndex = 0;
+            cmbWritWowDir.EndUpdate();
+            suppressClientSelectionChanged = false;
+
+            RefreshWritRouteStatus();
+        }
+
+        private string GetSelectedWritWowDir()
+        {
+            string raw = cmbWritWowDir != null ? cmbWritWowDir.Text : null;
+            if (string.IsNullOrWhiteSpace(raw)) raw = cachedWowDir;
+            return WritRouteAddonEngine.NormalizeWowRoot(raw);
+        }
+
+        private async void RefreshHomeWritBannerStatusAsync()
+        {
+            string wowDir = await ResolveWowDirAsync();
+            if (this.IsDisposed || lblHomeWritStatus == null) return;
+            if (string.IsNullOrWhiteSpace(wowDir) || !Directory.Exists(Path.Combine(wowDir, "Interface")))
+            {
+                lblHomeWritStatus.ForeColor = ColMuted;
+                lblHomeWritStatus.Text = "Нажмите для установки в WoW";
+                return;
+            }
+            WritRouteAddonStatus st = await Task.Run(() => WritRouteAddonEngine.GetStatus(wowDir));
+            if (this.IsDisposed || lblHomeWritStatus == null) return;
+            ApplyWritStatusToHomeBadge(st);
+        }
+
+        private void ApplyWritStatusToHomeBadge(WritRouteAddonStatus st)
+        {
+            if (lblHomeWritStatus == null || st == null) return;
+            if (!st.IsInstalled)
+            {
+                lblHomeWritStatus.ForeColor = ColWarn;
+                lblHomeWritStatus.Text = "Не установлен  •  Установка в 1 клик";
+            }
+            else if (st.NeedsUpdate)
+            {
+                lblHomeWritStatus.ForeColor = ColWarn;
+                lblHomeWritStatus.Text = string.Format("v{0} -> Доступна v{1}", string.IsNullOrEmpty(st.InstalledVersion) ? "?" : st.InstalledVersion, WritRouteAddonEngine.BundledVersion);
+            }
+            else
+            {
+                lblHomeWritStatus.ForeColor = ColGood;
+                lblHomeWritStatus.Text = string.Format("Установлен v{0}  •  Вкл: {1}/{2} перс.",
+                    string.IsNullOrEmpty(st.InstalledVersion) ? WritRouteAddonEngine.BundledVersion : st.InstalledVersion,
+                    st.EnabledCharsCount, st.TotalCharsCount);
+            }
+        }
+
+        private void RefreshWritRouteStatus()
+        {
+            string wowDir = GetSelectedWritWowDir();
+            if (string.IsNullOrWhiteSpace(wowDir) || !Directory.Exists(Path.Combine(wowDir, "Interface")))
+            {
+                lastWritStatus = null;
+                lblWritStatus.ForeColor = ColWarn;
+                lblWritStatus.Text = "Папка WoW не выбрана или не содержит папку Interface.";
+                lblWritCharsSummary.Text = "Выберите корневую папку World of Warcraft кнопкой «Обзор...».";
+                btnWritInstall.Enabled = false;
+                btnWritUninstall.Enabled = false;
+                btnWritEnable.Enabled = false;
+                btnWritDisable.Enabled = false;
+                btnAucInstall.Enabled = false;
+                return;
+            }
+
+            WritRouteAddonStatus st = WritRouteAddonEngine.GetStatus(wowDir);
+            lastWritStatus = st;
+            ApplyWritStatusToHomeBadge(st);
+
+            if (!st.IsInstalled)
+            {
+                lblWritStatus.ForeColor = ColWarn;
+                lblWritStatus.Text = string.Format("Статус: Не установлен (вшита версия v{0})", WritRouteAddonEngine.BundledVersion);
+                btnWritInstall.Text = "Установить аддон v" + WritRouteAddonEngine.BundledVersion;
+                btnWritInstall.ButtonStyle = WowButtonStyle.Emerald;
+            }
+            else if (st.NeedsUpdate)
+            {
+                lblWritStatus.ForeColor = ColGold;
+                lblWritStatus.Text = string.Format("Статус: Установлен v{0} (доступна вшитая v{1})",
+                    string.IsNullOrEmpty(st.InstalledVersion) ? "?" : st.InstalledVersion,
+                    WritRouteAddonEngine.BundledVersion);
+                btnWritInstall.Text = "Обновить до v" + WritRouteAddonEngine.BundledVersion;
+                btnWritInstall.ButtonStyle = WowButtonStyle.AmberGold;
+            }
+            else
+            {
+                lblWritStatus.ForeColor = ColGood;
+                lblWritStatus.Text = string.Format("Статус: Установлена актуальная версия v{0}", st.InstalledVersion);
+                btnWritInstall.Text = "Переустановить v" + WritRouteAddonEngine.BundledVersion;
+                btnWritInstall.ButtonStyle = WowButtonStyle.Teal;
+            }
+
+            lblWritCharsSummary.ForeColor = (st.TotalCharsCount == 0 || st.EnabledCharsCount > 0) ? ColText : ColWarn;
+            lblWritCharsSummary.Text = st.TotalCharsCount > 0
+                ? string.Format("Включён в AddOns.txt: у {0} из {1} персонажей", st.EnabledCharsCount, st.TotalCharsCount)
+                : "Файлы AddOns.txt появятся после первого входа персонажем в игру.";
+
+            int prevSel = cmbWritChar.SelectedIndex;
+            cmbWritChar.BeginUpdate();
+            cmbWritChar.Items.Clear();
+            cmbWritChar.Items.Add(string.Format("Все персонажи ({0})", st.TotalCharsCount));
+            for (int i = 0; i < st.Characters.Count; i++)
+            {
+                CharacterAddonState ch = st.Characters[i];
+                cmbWritChar.Items.Add(string.Format("{0}  [{1}]", ch.DisplayName, ch.IsEnabled ? "ВКЛ" : "ВЫКЛ"));
+            }
+            cmbWritChar.SelectedIndex = (prevSel >= 0 && prevSel < cmbWritChar.Items.Count) ? prevSel : 0;
+            cmbWritChar.EndUpdate();
+
+            btnWritInstall.Enabled = !writRouteBusy;
+            btnWritUninstall.Enabled = !writRouteBusy && st.IsInstalled;
+            bool hasChars = st.TotalCharsCount > 0;
+            btnWritEnable.Enabled = !writRouteBusy && st.IsInstalled && hasChars;
+            btnWritDisable.Enabled = !writRouteBusy && st.IsInstalled && hasChars;
+
+            if (st.AuctionatorInstalled)
+            {
+                lblAucStatus.ForeColor = ColGood;
+                lblAucStatus.Text = string.Format("Установлен (v{0}) — цены АХ подхватываются автоматически.",
+                    string.IsNullOrEmpty(st.AuctionatorVersion) ? "?" : st.AuctionatorVersion);
+                btnAucInstall.Text = "Переустановить Auctionator";
+            }
+            else
+            {
+                lblAucStatus.ForeColor = ColWarn;
+                lblAucStatus.Text = "Не установлен (рекомендуется для подсказок цен).";
+                btnAucInstall.Text = "Скачать и установить Auctionator";
+            }
+            btnAucInstall.Enabled = !writRouteBusy;
+
+            if (st.TomTomInstalled)
+            {
+                lblTomTomStatus.ForeColor = ColGood;
+                lblTomTomStatus.Text = string.Format("Установлен (v{0}).", string.IsNullOrEmpty(st.TomTomVersion) ? "?" : st.TomTomVersion);
+            }
+            else
+            {
+                lblTomTomStatus.ForeColor = ColMuted;
+                lblTomTomStatus.Text = "Не установлен (опционально: встроенные метки и нить на карте уже есть).";
+            }
+
+            UpdateWritToggleButtonsHint();
+        }
+
+        private void UpdateWritToggleButtonsHint()
+        {
+            if (lastWritStatus == null || cmbWritChar == null) return;
+            int idx = cmbWritChar.SelectedIndex;
+            if (idx <= 0)
+            {
+                btnWritEnable.Text = "Включить всем в WoW";
+                btnWritDisable.Text = "Выключить всем в WoW";
+            }
+            else
+            {
+                btnWritEnable.Text = "Включить персонажу";
+                btnWritDisable.Text = "Выключить персонажу";
+            }
+        }
+
+        private void BtnWritBrowse_Click(object sender, EventArgs e)
+        {
+            using (var fbd = new FolderBrowserDialog { Description = "Выберите корневую папку World of Warcraft Forever" })
+            {
+                if (fbd.ShowDialog(this) == DialogResult.OK)
+                {
+                    string norm = WritRouteAddonEngine.NormalizeWowRoot(fbd.SelectedPath);
+                    if (!Directory.Exists(Path.Combine(norm, "Interface")))
+                    {
+                        MessageBox.Show(this, "В выбранной папке не найдена папка Interface.", "Некорректная папка WoW", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    cmbWritWowDir.Text = norm;
+                    cachedWowDir = norm;
+                    RefreshWritRouteStatus();
+                }
+            }
+        }
+
+        private void BtnWritInstall_Click(object sender, EventArgs e)
+        {
+            if (writRouteBusy) return;
+            string wowDir = GetSelectedWritWowDir();
+            if (string.IsNullOrWhiteSpace(wowDir) || !Directory.Exists(Path.Combine(wowDir, "Interface"))) return;
+
+            try
+            {
+                int files = WritRouteAddonEngine.InstallOrUpdateBundledAddon(wowDir, true);
+                RefreshWritRouteStatus();
+                MessageBox.Show(this,
+                    string.Format("Аддон «Маршрут торговцев» v{0} установлен ({1} файлов) и включён в AddOns.txt!\n\nКоманда в игре: /owr\nЕсли игра уже запущена, пропишите /reload.",
+                        WritRouteAddonEngine.BundledVersion, files),
+                    "Установка завершена", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка установки аддона:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void BtnWritUninstall_Click(object sender, EventArgs e)
+        {
+            if (writRouteBusy) return;
+            string wowDir = GetSelectedWritWowDir();
+            if (MessageBox.Show(this, "Удалить папку OrgrimmarWritRoute из Interface\\AddOns?",
+                "Удаление аддона", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            try
+            {
+                WritRouteAddonEngine.UninstallAddon(wowDir);
+                RefreshWritRouteStatus();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось удалить аддон:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ToggleWritAddonInWow(bool enable)
+        {
+            if (writRouteBusy || lastWritStatus == null) return;
+            string wowDir = GetSelectedWritWowDir();
+            int idx = cmbWritChar.SelectedIndex;
+            string specificPath = (idx > 0 && (idx - 1) < lastWritStatus.Characters.Count)
+                ? lastWritStatus.Characters[idx - 1].AddOnsTxtPath
+                : null;
+
+            try
+            {
+                int updated = WritRouteAddonEngine.SetAddonEnabled(wowDir, WritRouteAddonEngine.AddonFolderName, enable, specificPath);
+                RefreshWritRouteStatus();
+                MessageBox.Show(this,
+                    string.Format("Аддон {0} в {1} файл(ах) AddOns.txt.\n\nЧтобы WoW подхватил изменение, перезайдите на экран выбора персонажей (или выйдите и запустите игру).",
+                        enable ? "ВКЛЮЧЁН" : "ВЫКЛЮЧЕН", updated),
+                    enable ? "Аддон включён" : "Аддон выключен",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось обновить AddOns.txt:\n" + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private async void BtnAucInstall_Click(object sender, EventArgs e)
+        {
+            if (writRouteBusy) return;
+            string wowDir = GetSelectedWritWowDir();
+            if (string.IsNullOrWhiteSpace(wowDir) || !Directory.Exists(Path.Combine(wowDir, "Interface"))) return;
+
+            writRouteBusy = true;
+            btnAucInstall.Enabled = false;
+            btnWritInstall.Enabled = false;
+            btnWritUninstall.Enabled = false;
+            pbWritAuc.Value = 0;
+            lblAucStatus.ForeColor = ColGold;
+            lblAucStatus.Text = "Подключение к GitHub...";
+
+            if (writAucCts != null) writAucCts.Dispose();
+            writAucCts = new CancellationTokenSource();
+
+            try
+            {
+                int count = await WritRouteAddonEngine.DownloadAndInstallAuctionatorAsync(wowDir, writAucCts.Token,
+                    delegate(int pct, string msg)
+                    {
+                        if (this.IsDisposed) return;
+                        this.BeginInvoke((Action)delegate
+                        {
+                            if (this.IsDisposed) return;
+                            pbWritAuc.Value = Math.Max(0, Math.Min(100, pct));
+                            lblAucStatus.ForeColor = ColGold;
+                            lblAucStatus.Text = msg;
+                        });
+                    });
+
+                RefreshWritRouteStatus();
+                MessageBox.Show(this,
+                    string.Format("Auctionator успешно установлен ({0} файлов) и включён в AddOns.txt!\nВведите /reload в игре.", count),
+                    "Auctionator установлен", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                lblAucStatus.ForeColor = ColErr;
+                lblAucStatus.Text = "Ошибка загрузки: " + ex.Message;
+                MessageBox.Show(this, "Не удалось установить Auctionator:\n" + ex.Message, "Ошибка загрузки", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                writRouteBusy = false;
+                if (!this.IsDisposed) RefreshWritRouteStatus();
+            }
+        }
+
         private void UpdateClickerToggleButtonVisual()
         {
             string hk = cmbClickHotkey.Text;
@@ -6960,6 +7677,8 @@ namespace WowAddonCleanerSuite
             {
                 InitializeActiveViewAsync();
             }
+
+            RefreshHomeWritBannerStatusAsync();
 
             await CheckForAppUpdatesAsync(true);
         }

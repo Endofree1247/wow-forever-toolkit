@@ -1,0 +1,19 @@
+## Interface: 120000, 120001, 120005, 120007, 120100, 120105, 16001
+## Title: |cffffd100Близкие Тралла:|r Маршрут торговцев
+## Notes: Optimal Horde route from Orgrimmar for Craftsman's Writs, Mage Portals, World Map Route Thread, Auto-TurnIn, Profit Optimizer, Crates and Mini-HUD.
+## Notes-ruRU: Маршрут от Оргриммара (порталы магов, полётки, нить на карте, авто-сдача, мини-окно под картой, выгода, ящики и АХ)
+## Author: Близкие Тралла
+## Version: 1.5.0
+## OptionalDeps: Auctionator, OpenMap, TomTom, MasterCrafterForever
+## SavedVariables: OrgrimmarWritRouteDB
+## AddonCompartmentFunc: OrgrimmarWritRoute_Toggle
+
+Data.lua
+MapPin.lua
+AutoTurnIn.lua
+CratePacker.lua
+CratesCalc.lua
+Auction.lua
+Hud.lua
+QuickGuide.lua
+Core.lua

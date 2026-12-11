@@ -2,6 +2,8 @@
 *.new
 *.log
 *.bak
+OrgrimmarWritRoute.zip
+Auctionator-WoWForever.zip
 bin/
 obj/
 .vs/
