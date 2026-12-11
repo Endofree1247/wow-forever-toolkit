@@ -967,10 +967,10 @@ namespace WowAddonCleanerSuite
                 Cursor = Cursors.Hand
             };
 
-            int slotPx = S(46);
+            int slotPx = S(44);
             int padCard = S(14);
 
-            var slotRect = new Rectangle(padCard, S(16), slotPx, slotPx);
+            var slotRect = new Rectangle(padCard, S(12), slotPx, slotPx);
             card.Paint += delegate(object s, PaintEventArgs e)
             {
                 WowGraphics.DrawMedallion(e.Graphics, slotRect, iconKind, accentColor, card.IsHovered, dpiScale);
@@ -985,8 +985,8 @@ namespace WowAddonCleanerSuite
                 Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
                 ForeColor = WowPalette.GoldMuted,
                 BackColor = Color.Transparent,
-                Location = new Point(textX, S(14)),
-                Size = new Size(textW, S(18)),
+                Location = new Point(textX, S(12)),
+                Size = new Size(textW, S(16)),
                 Cursor = Cursors.Hand
             };
             card.Controls.Add(lblTag);
@@ -994,11 +994,11 @@ namespace WowAddonCleanerSuite
             var lblTitle = new Label
             {
                 Text = title,
-                Font = new Font("Georgia", 10.6f, FontStyle.Bold),
+                Font = new Font("Georgia", 10.4f, FontStyle.Bold),
                 ForeColor = ColGold,
                 BackColor = Color.Transparent,
-                Location = new Point(textX, S(34)),
-                Size = new Size(textW, S(36)),
+                Location = new Point(textX, S(29)),
+                Size = new Size(textW, S(30)),
                 Cursor = Cursors.Hand
             };
             card.Controls.Add(lblTitle);
@@ -1006,11 +1006,11 @@ namespace WowAddonCleanerSuite
             var lblDesc = new Label
             {
                 Text = description,
-                Font = new Font("Segoe UI", 8.7f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.6f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
-                Location = new Point(padCard, S(76)),
-                Size = new Size(w - padCard * 2, S(54)),
+                Location = new Point(padCard, S(64)),
+                Size = new Size(w - padCard * 2, S(42)),
                 Cursor = Cursors.Hand
             };
             card.Controls.Add(lblDesc);
@@ -1018,17 +1018,17 @@ namespace WowAddonCleanerSuite
             var lblMeta = new Label
             {
                 Text = metaLine,
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
                 ForeColor = ColText,
                 BackColor = Color.Transparent,
-                Location = new Point(padCard, S(134)),
-                Size = new Size(w - padCard * 2, S(22)),
+                Location = new Point(padCard, S(110)),
+                Size = new Size(w - padCard * 2, S(20)),
                 Cursor = Cursors.Hand
             };
             card.Controls.Add(lblMeta);
             if (captureMetaLabel != null) captureMetaLabel(lblMeta);
 
-            WowButton btn = CreateButton(buttonText, padCard, h - S(52), w - padCard * 2, S(36), buttonStyle);
+            WowButton btn = CreateButton(buttonText, padCard, h - S(46), w - padCard * 2, S(34), buttonStyle);
             btn.Font = new Font("Segoe UI", 9.2f, FontStyle.Bold);
             btn.Click += delegate { onOpen(); };
             card.Controls.Add(btn);

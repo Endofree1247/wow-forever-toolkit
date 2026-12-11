@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Близкие Тралла")]
 [assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, шрифты и кириллица, калькулятор макросов, твикер FPS/CVar/WTF, HD-иконки и кликер")]
 [assembly: AssemblyProduct("Близкие Тралла")]
-[assembly: AssemblyVersion("1.6.0.0")]
-[assembly: AssemblyFileVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.6.1.0")]
+[assembly: AssemblyFileVersion("1.6.1.0")]
 
 namespace WowAddonCleanerSuite
 {
