@@ -36,11 +36,14 @@ namespace WowAddonCleanerSuite
         public string RelativePath { get; set; }
         public int BuiltinHits { get; set; }
         public int CustomTtfHits { get; set; }
+        public int SymbolHits { get; set; }
         public List<string> MatchedFontNames { get; set; }
+        public List<string> MatchedSymbols { get; set; }
 
         public CodeFontIssue()
         {
             MatchedFontNames = new List<string>();
+            MatchedSymbols = new List<string>();
         }
     }
 
@@ -53,6 +56,7 @@ namespace WowAddonCleanerSuite
         public List<CodeFontIssue> AffectedCodeFiles { get; set; }
         public int TotalBuiltinHits { get; set; }
         public int TotalCustomHits { get; set; }
+        public int TotalSymbolHits { get; set; }
 
         public AddonFontReport()
         {
@@ -65,9 +69,14 @@ namespace WowAddonCleanerSuite
         {
             get
             {
-                int codeHits = TotalBuiltinHits + TotalCustomHits;
-                return string.Format("{0}  —  в коде: {1} ({2} файл.), .ttf без кириллицы: {3}",
-                    AddonFolder, codeHits, AffectedCodeFiles.Count, MissingCyrillicFonts.Count);
+                int fontHits = TotalBuiltinHits + TotalCustomHits;
+                var parts = new List<string>();
+                if (fontHits > 0) parts.Add(string.Format("шрифты: {0}", fontHits));
+                if (MissingCyrillicFonts.Count > 0) parts.Add(string.Format(".ttf: {0}", MissingCyrillicFonts.Count));
+                if (TotalSymbolHits > 0) parts.Add(string.Format("спецсимволы □: {0}", TotalSymbolHits));
+                if (parts.Count == 0) parts.Add("ок");
+                return string.Format("{0}  —  {1} ({2} файл.)",
+                    AddonFolder, string.Join(", ", parts.ToArray()), AffectedCodeFiles.Count);
             }
         }
 
@@ -82,12 +91,14 @@ namespace WowAddonCleanerSuite
         public FontTargetMode TargetMode { get; set; }
         public bool PatchLuaXml { get; set; }
         public bool ReplaceTtfBinaries { get; set; }
+        public bool ReplaceUnsupportedSymbols { get; set; }
 
         public FontFixOptions()
         {
             TargetMode = FontTargetMode.WowCyrillicDefault;
             PatchLuaXml = true;
             ReplaceTtfBinaries = true;
+            ReplaceUnsupportedSymbols = true;
         }
     }
 
@@ -97,6 +108,8 @@ namespace WowAddonCleanerSuite
         public int FixedAddonsCount { get; set; }
         public int PatchedCodeFilesCount { get; set; }
         public int ReplacedTtfFilesCount { get; set; }
+        public int PatchedSymbolFilesCount { get; set; }
+        public int ReplacedSymbolsCount { get; set; }
         public int TotalReplacementsCount { get; set; }
         public string ReplacementFontSource { get; set; }
     }
@@ -124,6 +137,248 @@ namespace WowAddonCleanerSuite
         private static readonly Regex BuiltinLatinFontRegex = new Regex(
             @"(?i)Fonts(\\\\|\\|/)(FRIZQT__|MORPHEUS|SKURRI)\.TTF(?![A-Za-z0-9_])",
             RegexOptions.Compiled);
+
+        private static readonly Regex SkipLocaleFileRegex = new Regex(
+            @"(?i)(zhCN|zhTW|koKR|\.cn\.|\.tw\.|\.kr\.)",
+            RegexOptions.Compiled);
+
+        private static readonly Dictionary<char, string> UnsupportedSymbolMap = new Dictionary<char, string>
+        {
+            { '\u00B7', "\u2022" }, // · -> •
+            { '\u2192', "->" },     // →
+            { '\u2190', "<-" },     // ←
+            { '\u2194', "<->" },    // ↔
+            { '\u21D2', "=>" },     // ⇒
+            { '\u21D4', "<=>" },    // ⇔
+            { '\u2191', "^" },      // ↑
+            { '\u2193', "v" },      // ↓
+            { '\u2794', "->" },     // ➜
+            { '\u279C', "->" },     // ➔
+            { '\u2212', "-" },      // −
+            { '\u2248', "~" },      // ≈
+            { '\u2260', "!=" },     // ≠
+            { '\u2264', "<=" },     // ≤
+            { '\u2265', ">=" },     // ≥
+            { '\u2605', "*" },      // ★
+            { '\u2606', "+" },      // ☆
+            { '\u2713', "OK" },     // ✓
+            { '\u2714', "OK" },     // ✔
+            { '\u2715', "X" },      // ✕
+            { '\u2716', "X" },      // ✖
+            { '\u2717', "X" },      // ✗
+            { '\u2718', "X" },      // ✘
+            { '\u25CF', "\u2022" }, // ● -> •
+            { '\u25AA', "\u2022" }, // ▪ -> •
+            { '\u25C6', "\u2022" }, // ◆ -> •
+            { '\u25CB', "o" },      // ○
+            { '\u25AB', "o" },      // ▫
+            { '\u25C7', "o" },      // ◇
+            { '\u2610', "[ ]" },    // ☐
+            { '\u2611', "[v]" },    // ☑
+            { '\u2612', "[x]" }     // ☒
+        };
+
+        private static bool ContainsCjk(string s, int start, int len)
+        {
+            int end = start + len;
+            for (int i = start; i < end; i++)
+            {
+                char ch = s[i];
+                if ((ch >= '\u3000' && ch <= '\u30FF') ||
+                    (ch >= '\u4E00' && ch <= '\u9FFF') ||
+                    (ch >= '\uAC00' && ch <= '\uD7AF'))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static int FindClosingLongBracket(string s, int startPos, int eqCount)
+        {
+            int n = s.Length;
+            int idx = startPos;
+            while (idx < n)
+            {
+                int closePos = s.IndexOf(']', idx);
+                if (closePos < 0) return -1;
+                int p = closePos + 1;
+                int matchedEq = 0;
+                while (p < n && matchedEq < eqCount && s[p] == '=')
+                {
+                    matchedEq++;
+                    p++;
+                }
+                if (matchedEq == eqCount && p < n && s[p] == ']')
+                {
+                    return closePos;
+                }
+                idx = closePos + 1;
+            }
+            return -1;
+        }
+
+        public static string ScanOrReplaceLuaSymbols(
+            string content,
+            bool applyReplace,
+            out int hits,
+            HashSet<string> matchedSymbols)
+        {
+            hits = 0;
+            if (string.IsNullOrEmpty(content)) return content;
+
+            bool anyCandidate = false;
+            for (int k = 0; k < content.Length; k++)
+            {
+                if (UnsupportedSymbolMap.ContainsKey(content[k]))
+                {
+                    anyCandidate = true;
+                    break;
+                }
+            }
+            if (!anyCandidate) return content;
+
+            StringBuilder sb = applyReplace ? new StringBuilder(content.Length + 64) : null;
+            int n = content.Length;
+            int i = 0;
+
+            while (i < n)
+            {
+                char c = content[i];
+
+                // 1. Comments (--[[...]] or --...) - copy verbatim
+                if (c == '-' && i + 1 < n && content[i + 1] == '-')
+                {
+                    int segStart = i;
+                    i += 2;
+                    bool handledBlock = false;
+                    if (i < n && content[i] == '[')
+                    {
+                        int j = i + 1;
+                        while (j < n && content[j] == '=') j++;
+                        if (j < n && content[j] == '[')
+                        {
+                            int eqCount = j - i - 1;
+                            int closeIdx = FindClosingLongBracket(content, j + 1, eqCount);
+                            i = (closeIdx < 0) ? n : (closeIdx + eqCount + 2);
+                            handledBlock = true;
+                        }
+                    }
+                    if (!handledBlock)
+                    {
+                        int nl = content.IndexOf('\n', i);
+                        i = (nl < 0) ? n : (nl + 1);
+                    }
+                    if (sb != null) sb.Append(content, segStart, i - segStart);
+                    continue;
+                }
+
+                // 2. Quoted string literals ("..." or '...')
+                if (c == '"' || c == '\'')
+                {
+                    char quote = c;
+                    int segStart = i;
+                    i++;
+                    while (i < n)
+                    {
+                        char sc = content[i];
+                        if (sc == '\\')
+                        {
+                            i += 2;
+                            continue;
+                        }
+                        if (sc == quote)
+                        {
+                            i++;
+                            break;
+                        }
+                        i++;
+                    }
+                    int segEnd = Math.Min(i, n);
+                    int bodyStart = segStart + 1;
+                    int bodyEnd = (segEnd > segStart + 1 && content[segEnd - 1] == quote) ? (segEnd - 1) : segEnd;
+                    int bodyLen = Math.Max(0, bodyEnd - bodyStart);
+
+                    bool hasCjk = bodyLen > 0 && ContainsCjk(content, bodyStart, bodyLen);
+                    if (hasCjk)
+                    {
+                        if (sb != null) sb.Append(content, segStart, segEnd - segStart);
+                    }
+                    else
+                    {
+                        if (sb != null) sb.Append(quote);
+                        for (int p = bodyStart; p < bodyEnd; p++)
+                        {
+                            char ch = content[p];
+                            string repl;
+                            if (UnsupportedSymbolMap.TryGetValue(ch, out repl))
+                            {
+                                hits++;
+                                if (matchedSymbols != null) matchedSymbols.Add(ch.ToString());
+                                if (sb != null) sb.Append(repl);
+                            }
+                            else
+                            {
+                                if (sb != null) sb.Append(ch);
+                            }
+                        }
+                        if (sb != null && bodyEnd < segEnd) sb.Append(quote);
+                    }
+                    i = segEnd;
+                    continue;
+                }
+
+                // 3. Long bracket strings ([[...]] or [=[...]=])
+                if (c == '[')
+                {
+                    int j = i + 1;
+                    while (j < n && content[j] == '=') j++;
+                    if (j < n && content[j] == '[')
+                    {
+                        int eqCount = j - i - 1;
+                        int openLen = eqCount + 2;
+                        int bodyStart = j + 1;
+                        int closeIdx = FindClosingLongBracket(content, bodyStart, eqCount);
+                        int bodyEnd = (closeIdx < 0) ? n : closeIdx;
+                        int segEnd = (closeIdx < 0) ? n : (closeIdx + openLen);
+                        int bodyLen = Math.Max(0, bodyEnd - bodyStart);
+
+                        bool hasCjk = bodyLen > 0 && ContainsCjk(content, bodyStart, bodyLen);
+                        if (hasCjk)
+                        {
+                            if (sb != null) sb.Append(content, i, segEnd - i);
+                        }
+                        else
+                        {
+                            if (sb != null) sb.Append(content, i, openLen);
+                            for (int p = bodyStart; p < bodyEnd; p++)
+                            {
+                                char ch = content[p];
+                                string repl;
+                                if (UnsupportedSymbolMap.TryGetValue(ch, out repl))
+                                {
+                                    hits++;
+                                    if (matchedSymbols != null) matchedSymbols.Add(ch.ToString());
+                                    if (sb != null) sb.Append(repl);
+                                }
+                                else
+                                {
+                                    if (sb != null) sb.Append(ch);
+                                }
+                            }
+                            if (sb != null && bodyEnd < segEnd) sb.Append(content, bodyEnd, segEnd - bodyEnd);
+                        }
+                        i = segEnd;
+                        continue;
+                    }
+                }
+
+                if (sb != null) sb.Append(c);
+                i++;
+            }
+
+            return (sb != null && hits > 0) ? sb.ToString() : content;
+        }
 
         private static readonly string[] IconFontKeywords = new string[]
         {
@@ -439,7 +694,7 @@ namespace WowAddonCleanerSuite
 
             Regex customFontPathRegex = BuildCustomFontPathRegex(globalNonCyrNames);
 
-            // Pass 2: inspect .lua / .xml files for Latin-only font paths
+            // Pass 2: inspect .lua / .xml files for Latin-only font paths and unsupported symbols
             for (int i = 0; i < total; i++)
             {
                 string dir = addonDirs[i];
@@ -450,6 +705,7 @@ namespace WowAddonCleanerSuite
                 var codeIssues = new List<CodeFontIssue>();
                 int builtinTotal = 0;
                 int customTotal = 0;
+                int symbolTotal = 0;
 
                 var stack = new Stack<string>();
                 stack.Push(dir);
@@ -462,8 +718,9 @@ namespace WowAddonCleanerSuite
                         var di = new DirectoryInfo(cur);
                         foreach (FileInfo fi in di.EnumerateFiles())
                         {
-                            if (!fi.Name.EndsWith(".lua", StringComparison.OrdinalIgnoreCase) &&
-                                !fi.Name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                            bool isLua = fi.Name.EndsWith(".lua", StringComparison.OrdinalIgnoreCase);
+                            bool isXml = fi.Name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
+                            if (!isLua && !isXml)
                             {
                                 continue;
                             }
@@ -498,17 +755,27 @@ namespace WowAddonCleanerSuite
                                 }
                             }
 
-                            if (bHits > 0 || cHits > 0)
+                            int sHits = 0;
+                            var matchedSymbols = new HashSet<string>(StringComparer.Ordinal);
+                            if (isLua && !SkipLocaleFileRegex.IsMatch(fi.Name))
+                            {
+                                ScanOrReplaceLuaSymbols(text, false, out sHits, matchedSymbols);
+                            }
+
+                            if (bHits > 0 || cHits > 0 || sHits > 0)
                             {
                                 builtinTotal += bHits;
                                 customTotal += cHits;
+                                symbolTotal += sHits;
                                 codeIssues.Add(new CodeFontIssue
                                 {
                                     FullPath = fi.FullName,
                                     RelativePath = MakeRelativePath(dir, fi.FullName),
                                     BuiltinHits = bHits,
                                     CustomTtfHits = cHits,
-                                    MatchedFontNames = matchedNames.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList()
+                                    SymbolHits = sHits,
+                                    MatchedFontNames = matchedNames.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(),
+                                    MatchedSymbols = matchedSymbols.OrderBy(n => n, StringComparer.Ordinal).ToList()
                                 });
                             }
                         }
@@ -531,15 +798,16 @@ namespace WowAddonCleanerSuite
                         MissingCyrillicFonts = missingFonts,
                         AffectedCodeFiles = codeIssues,
                         TotalBuiltinHits = builtinTotal,
-                        TotalCustomHits = customTotal
+                        TotalCustomHits = customTotal,
+                        TotalSymbolHits = symbolTotal
                     });
                 }
             }
 
             reports.Sort(delegate(AddonFontReport a, AddonFontReport b)
             {
-                int scoreA = a.TotalBuiltinHits + a.TotalCustomHits + a.MissingCyrillicFonts.Count * 2;
-                int scoreB = b.TotalBuiltinHits + b.TotalCustomHits + b.MissingCyrillicFonts.Count * 2;
+                int scoreA = a.TotalBuiltinHits + a.TotalCustomHits + a.MissingCyrillicFonts.Count * 2 + a.TotalSymbolHits;
+                int scoreB = b.TotalBuiltinHits + b.TotalCustomHits + b.MissingCyrillicFonts.Count * 2 + b.TotalSymbolHits;
                 if (scoreA != scoreB) return scoreB.CompareTo(scoreA);
                 return string.Compare(a.AddonFolder, b.AddonFolder, StringComparison.OrdinalIgnoreCase);
             });
@@ -648,12 +916,15 @@ namespace WowAddonCleanerSuite
             var manifest = new List<string>();
             manifest.Add("Created: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             manifest.Add("AddOnsDir: " + addOnsDir);
-            manifest.Add("TargetMode: " + (opts.TargetMode == FontTargetMode.WowArialNarrow
+            string targetDesc = (opts.TargetMode == FontTargetMode.WowArialNarrow
                 ? "ARIALN.TTF (узкий WoW-шрифт)"
-                : "FRIZQT___CYR / MORPHEUS_CYR / SKURRI_CYR"));
+                : "FRIZQT___CYR / MORPHEUS_CYR / SKURRI_CYR");
+            if (opts.ReplaceUnsupportedSymbols) targetDesc += " + спецсимволы □";
+            manifest.Add("TargetMode: " + targetDesc);
             manifest.Add("PatchLuaXml: " + opts.PatchLuaXml);
             manifest.Add("ReplaceTtfBinaries: " + (opts.ReplaceTtfBinaries && !string.IsNullOrEmpty(windowsCyrFont)) +
                          (!string.IsNullOrEmpty(windowsCyrFont) ? (" (" + Path.GetFileName(windowsCyrFont) + ")") : ""));
+            manifest.Add("ReplaceUnsupportedSymbols: " + opts.ReplaceUnsupportedSymbols);
             manifest.Add("Addons:");
 
             int total = selectedAddons.Count;
@@ -665,7 +936,7 @@ namespace WowAddonCleanerSuite
                 bool addonChanged = false;
                 var backedUpFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                if (opts.PatchLuaXml)
+                if (opts.PatchLuaXml || opts.ReplaceUnsupportedSymbols)
                 {
                     for (int c = 0; c < rep.AffectedCodeFiles.Count; c++)
                     {
@@ -678,51 +949,69 @@ namespace WowAddonCleanerSuite
                             ? Encoding.UTF8.GetString(rawBytes, 3, rawBytes.Length - 3)
                             : Encoding.UTF8.GetString(rawBytes);
 
-                        int fileReplacements = 0;
-                        string updated = BuiltinLatinFontRegex.Replace(content, delegate(Match m)
-                        {
-                            string sep = m.Groups[1].Value;
-                            string baseFont = m.Groups[2].Value.ToUpperInvariant();
-                            string targetFile;
-                            if (opts.TargetMode == FontTargetMode.WowArialNarrow)
-                            {
-                                targetFile = "ARIALN.TTF";
-                            }
-                            else if (baseFont == "MORPHEUS")
-                            {
-                                targetFile = "MORPHEUS_CYR.TTF";
-                            }
-                            else if (baseFont == "SKURRI")
-                            {
-                                targetFile = "SKURRI_CYR.TTF";
-                            }
-                            else
-                            {
-                                targetFile = "FRIZQT___CYR.TTF";
-                            }
-                            fileReplacements++;
-                            return "Fonts" + sep + targetFile;
-                        });
+                        int fontReplacements = 0;
+                        string updated = content;
 
-                        if (customPathRegex != null)
+                        if (opts.PatchLuaXml)
                         {
-                            updated = customPathRegex.Replace(updated, delegate(Match m)
+                            updated = BuiltinLatinFontRegex.Replace(updated, delegate(Match m)
                             {
                                 string sep = m.Groups[1].Value;
-                                string targetFile = (opts.TargetMode == FontTargetMode.WowArialNarrow)
-                                    ? "ARIALN.TTF"
-                                    : "FRIZQT___CYR.TTF";
-                                fileReplacements++;
+                                string baseFont = m.Groups[2].Value.ToUpperInvariant();
+                                string targetFile;
+                                if (opts.TargetMode == FontTargetMode.WowArialNarrow)
+                                {
+                                    targetFile = "ARIALN.TTF";
+                                }
+                                else if (baseFont == "MORPHEUS")
+                                {
+                                    targetFile = "MORPHEUS_CYR.TTF";
+                                }
+                                else if (baseFont == "SKURRI")
+                                {
+                                    targetFile = "SKURRI_CYR.TTF";
+                                }
+                                else
+                                {
+                                    targetFile = "FRIZQT___CYR.TTF";
+                                }
+                                fontReplacements++;
                                 return "Fonts" + sep + targetFile;
                             });
+
+                            if (customPathRegex != null)
+                            {
+                                updated = customPathRegex.Replace(updated, delegate(Match m)
+                                {
+                                    string sep = m.Groups[1].Value;
+                                    string targetFile = (opts.TargetMode == FontTargetMode.WowArialNarrow)
+                                        ? "ARIALN.TTF"
+                                        : "FRIZQT___CYR.TTF";
+                                    fontReplacements++;
+                                    return "Fonts" + sep + targetFile;
+                                });
+                            }
                         }
 
-                        if (fileReplacements > 0 && !string.Equals(updated, content, StringComparison.Ordinal))
+                        int symReplacements = 0;
+                        if (opts.ReplaceUnsupportedSymbols &&
+                            ci.FullPath.EndsWith(".lua", StringComparison.OrdinalIgnoreCase) &&
+                            !SkipLocaleFileRegex.IsMatch(Path.GetFileName(ci.FullPath)))
+                        {
+                            updated = ScanOrReplaceLuaSymbols(updated, true, out symReplacements, null);
+                        }
+
+                        if ((fontReplacements > 0 || symReplacements > 0) && !string.Equals(updated, content, StringComparison.Ordinal))
                         {
                             BackupSingleFile(backupRoot, rep.AddonFolder, ci.RelativePath, ci.FullPath, backedUpFiles);
                             File.WriteAllText(ci.FullPath, updated, new UTF8Encoding(hasBom));
-                            result.PatchedCodeFilesCount++;
-                            result.TotalReplacementsCount += fileReplacements;
+                            if (fontReplacements > 0) result.PatchedCodeFilesCount++;
+                            if (symReplacements > 0)
+                            {
+                                result.PatchedSymbolFilesCount++;
+                                result.ReplacedSymbolsCount += symReplacements;
+                            }
+                            result.TotalReplacementsCount += fontReplacements + symReplacements;
                             addonChanged = true;
                         }
                     }

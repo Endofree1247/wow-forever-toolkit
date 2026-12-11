@@ -118,6 +118,7 @@ namespace WowAddonCleanerSuite
         private ComboBox cmbFontTarget;
         private CheckBox chkFontPatchCode;
         private CheckBox chkFontReplaceTtf;
+        private CheckBox chkFontReplaceSymbols;
         private WowButton btnFontSelectAll;
         private WowButton btnFontSelectNone;
         private Label lblFontSelectedCount;
@@ -318,6 +319,7 @@ namespace WowAddonCleanerSuite
         // App auto-update state
         private AppUpdateInfo latestAppUpdate;
         private bool isAppUpdating;
+        private bool autoUpdateAttempted;
         private CancellationTokenSource updateCts;
 
         private int S(int px)
@@ -1732,7 +1734,7 @@ namespace WowAddonCleanerSuite
 
             lblFontSummary = new Label
             {
-                Text = "Поиск аддонов с латинскими шрифтами (причина квадратиков □□□)...",
+                Text = "Поиск латинских шрифтов и спецсимволов (причина квадратиков □□□)...",
                 Font = new Font("Segoe UI", 9.2f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 Location = new Point(pad, y),
@@ -1873,12 +1875,24 @@ namespace WowAddonCleanerSuite
                 Size = new Size(rw, S(24))
             };
             pnlFontOpts.Controls.Add(chkFontReplaceTtf);
-            ry += S(32);
+            ry += S(26);
+
+            chkFontReplaceSymbols = new CheckBox
+            {
+                Text = "Заменять спецсимволы □ в .lua (· → − ≈ ★ ✓)",
+                Checked = true,
+                ForeColor = ColText,
+                BackColor = Color.Transparent,
+                Location = new Point(S(16), ry),
+                Size = new Size(rw, S(24))
+            };
+            pnlFontOpts.Controls.Add(chkFontReplaceSymbols);
+            ry += S(28);
 
             pnlFontOpts.Controls.Add(new Label
             {
-                Text = "Почему появляются квадратики □□□:\nАддон использует латинский шрифт (FRIZQT__.TTF, MORPHEUS.TTF или TTF без русских букв).\n\nЕсли в одном аддоне поплыл спейсинг — откатите его отдельно кнопкой ниже!",
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                Text = "Квадратики □□□ появляются из-за латинских шрифтов или спецсимволов (· → ★ ✓), которых нет в шрифте WoW.\nКомментарии и zhCN/koKR не трогаем; для любого аддона есть откат.",
+                Font = new Font("Segoe UI", 8.4f, FontStyle.Regular),
                 ForeColor = ColMuted,
                 BackColor = Color.Transparent,
                 Location = new Point(S(16), ry),
@@ -2408,7 +2422,7 @@ namespace WowAddonCleanerSuite
             cmbFontClients.Enabled = false;
             btnFontApply.Enabled = false;
             lblFontSummary.ForeColor = ColWarn;
-            lblFontSummary.Text = "Анализ шрифтов (TTF cmap + ссылки в Lua/XML)...";
+            lblFontSummary.Text = "Анализ шрифтов и спецсимволов □ (TTF cmap + ссылки + строки Lua)...";
 
             long lastTick = 0;
             List<AddonFontReport> found = null;
@@ -2470,15 +2484,16 @@ namespace WowAddonCleanerSuite
                 lblFontSummary.ForeColor = ColGood;
                 int totalTtf = fontReports.Sum(r => r.MissingCyrillicFonts.Count);
                 int totalCode = fontReports.Sum(r => r.TotalBuiltinHits + r.TotalCustomHits);
+                int totalSym = fontReports.Sum(r => r.TotalSymbolHits);
                 lblFontSummary.Text = string.Format(
-                    "Найдено аддонов с потенциальными □□□: {0}  (ссылок в коде: {1}, шрифтов без кириллицы: {2})",
-                    fontReports.Count, totalCode, totalTtf);
+                    "Найдено аддонов с потенциальными □□□: {0}  (шрифты: {1}, .ttf: {2}, спецсимволы: {3})",
+                    fontReports.Count, totalCode, totalTtf, totalSym);
             }
             else
             {
                 lblFontSummary.ForeColor = ColGood;
-                lblFontSummary.Text = "Все установленные аддоны уже используют шрифты с поддержкой кириллицы!";
-                txtFontDetails.Text = "Латинские системные шрифты (FRIZQT__.TTF, MORPHEUS.TTF, SKURRI.TTF) и .ttf без кириллицы не найдены.";
+                lblFontSummary.Text = "Шрифты без кириллицы и неподдерживаемые спецсимволы □ в аддонах не найдены!";
+                txtFontDetails.Text = "Латинские системные шрифты (FRIZQT__.TTF, MORPHEUS.TTF, SKURRI.TTF), .ttf без кириллицы и спецсимволы (· → − ≈ ★ ✓) в строках Lua не обнаружены.";
             }
 
             RefreshFontActionState();
@@ -2521,15 +2536,28 @@ namespace WowAddonCleanerSuite
                     lines.Add(string.Format("  [NO-CYR] {0} ({1:F0} КБ)", f.RelativePath, f.SizeBytes / 1024.0));
                 }
             }
-            if (rep.AffectedCodeFiles.Count > 0)
+            var fontCodeFiles = rep.AffectedCodeFiles.Where(ci => ci.BuiltinHits + ci.CustomTtfHits > 0).ToList();
+            if (fontCodeFiles.Count > 0)
             {
                 lines.Add("Файлы кода с латинскими шрифтами (.lua/.xml):");
-                for (int i = 0; i < rep.AffectedCodeFiles.Count; i++)
+                for (int i = 0; i < fontCodeFiles.Count; i++)
                 {
-                    CodeFontIssue ci = rep.AffectedCodeFiles[i];
+                    CodeFontIssue ci = fontCodeFiles[i];
                     lines.Add(string.Format("  {0}  [+{1} путей: {2}]",
                         ci.RelativePath, ci.BuiltinHits + ci.CustomTtfHits,
                         string.Join(", ", ci.MatchedFontNames.ToArray())));
+                }
+            }
+            var symCodeFiles = rep.AffectedCodeFiles.Where(ci => ci.SymbolHits > 0).ToList();
+            if (symCodeFiles.Count > 0)
+            {
+                lines.Add("Файлы .lua со спецсимволами □ (вне комментариев и CJK):");
+                for (int i = 0; i < symCodeFiles.Count; i++)
+                {
+                    CodeFontIssue ci = symCodeFiles[i];
+                    lines.Add(string.Format("  {0}  [{1} шт.: {2}]",
+                        ci.RelativePath, ci.SymbolHits,
+                        string.Join(", ", ci.MatchedSymbols.ToArray())));
                 }
             }
             txtFontDetails.Text = string.Join(Environment.NewLine, lines.ToArray());
@@ -2541,9 +2569,9 @@ namespace WowAddonCleanerSuite
             List<AddonFontReport> selected = fontReports.Where(r => r.SelectedForFix).ToList();
             if (selected.Count == 0) return;
 
-            if (!chkFontPatchCode.Checked && !chkFontReplaceTtf.Checked)
+            if (!chkFontPatchCode.Checked && !chkFontReplaceTtf.Checked && !chkFontReplaceSymbols.Checked)
             {
-                MessageBox.Show(this, "Включите хотя бы один способ исправления (код .lua/.xml или замену .ttf).", "Ничего не выбрано", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "Включите хотя бы один способ исправления (шрифты в коде, замену .ttf или спецсимволы в .lua).", "Ничего не выбрано", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -2551,7 +2579,8 @@ namespace WowAddonCleanerSuite
             {
                 TargetMode = (cmbFontTarget.SelectedIndex == 1) ? FontTargetMode.WowArialNarrow : FontTargetMode.WowCyrillicDefault,
                 PatchLuaXml = chkFontPatchCode.Checked,
-                ReplaceTtfBinaries = chkFontReplaceTtf.Checked
+                ReplaceTtfBinaries = chkFontReplaceTtf.Checked,
+                ReplaceUnsupportedSymbols = chkFontReplaceSymbols.Checked
             };
 
             DialogResult confirm = MessageBox.Show(this,
@@ -2581,13 +2610,15 @@ namespace WowAddonCleanerSuite
                 else
                 {
                     lblFontBottom.ForeColor = ColGood;
-                    lblFontBottom.Text = string.Format("Готово! Исправлено аддонов: {0} (файлов кода: {1}, TTF: {2}). Бэкап сохранён.",
-                        res.FixedAddonsCount, res.PatchedCodeFilesCount, res.ReplacedTtfFilesCount);
+                    lblFontBottom.Text = string.Format("Готово! Исправлено аддонов: {0} (шрифты: {1} файл., TTF: {2}, спецсимволы □: {3} в {4} .lua). Бэкап сохранён.",
+                        res.FixedAddonsCount, res.PatchedCodeFilesCount, res.ReplacedTtfFilesCount,
+                        res.ReplacedSymbolsCount, res.PatchedSymbolFilesCount);
 
                     MessageBox.Show(this,
-                        string.Format("Фикс успешно применён!\n\nИсправлено аддонов: {0}\nПропатчено .lua/.xml: {1}\nЗаменено .ttf файлов: {2}{3}\n\nРезервная копия:\n{4}\n\nЕсли игра открыта — напишите /reload в чате.\nЕсли где-то поплыл спейсинг, нажмите «Откатить фикс...» и верните нужный аддон.",
+                        string.Format("Фикс успешно применён!\n\nИсправлено аддонов: {0}\nПропатчено путей шрифтов: {1} файл.\nЗаменено .ttf файлов: {2}{3}\nЗаменено спецсимволов □: {4} (в {5} .lua)\n\nРезервная копия:\n{6}\n\nЕсли игра открыта — напишите /reload в чате.\nЕсли где-то поплыл спейсинг или вид текста, нажмите «Откатить фикс...» и верните нужный аддон.",
                             res.FixedAddonsCount, res.PatchedCodeFilesCount, res.ReplacedTtfFilesCount,
                             !string.IsNullOrEmpty(res.ReplacementFontSource) ? (" (шрифт Windows: " + res.ReplacementFontSource + ")") : "",
+                            res.ReplacedSymbolsCount, res.PatchedSymbolFilesCount,
                             res.BackupDir),
                         "Фикс применён", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
@@ -6966,6 +6997,17 @@ namespace WowAddonCleanerSuite
                 lblVersion.Text = string.Format("v{0}  •  Доступно обновление {1}!", AppUpdater.CurrentVersion, info.TagName);
                 btnUpdate.ButtonStyle = WowButtonStyle.Emerald;
                 btnUpdate.Text = string.Format("Обновить до {0}", info.TagName);
+
+                if (silent && !autoUpdateAttempted && !isAppUpdating && !isIconBusy && !fontsApplying)
+                {
+                    bool alreadyUpdatedHere = !string.IsNullOrEmpty(justUpdatedTag) &&
+                        AppUpdater.ParseTagVersion(justUpdatedTag) >= AppUpdater.ParseTagVersion(info.TagName);
+                    if (!alreadyUpdatedHere)
+                    {
+                        autoUpdateAttempted = true;
+                        await RunAppUpdateAsync(info, true);
+                    }
+                }
             }
             else
             {
@@ -6991,20 +7033,26 @@ namespace WowAddonCleanerSuite
                 if (latestAppUpdate == null || !latestAppUpdate.IsUpdateAvailable) return;
             }
 
-            DialogResult confirm = MessageBox.Show(this,
-                string.Format("Скачать и установить обновление {0} (~{1:F0} КБ)?\nПосле загрузки программа автоматически перезапустится.",
-                    latestAppUpdate.TagName, latestAppUpdate.DownloadSize / 1024.0),
-                "Обновление — Близкие Тралла", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (confirm != DialogResult.Yes) return;
+            await RunAppUpdateAsync(latestAppUpdate, false);
+        }
+
+        private async Task RunAppUpdateAsync(AppUpdateInfo info, bool automatic)
+        {
+            if (info == null || !info.IsUpdateAvailable || isAppUpdating || isIconBusy || fontsApplying) return;
 
             isAppUpdating = true;
             btnUpdate.Enabled = false;
+            btnUpdate.Text = "Обновление...";
+            lblVersion.ForeColor = ColGold;
+            lblVersion.Text = string.Format("{0} {1}...",
+                automatic ? "Автообновление до" : "Обновление до", info.TagName);
+
             if (updateCts != null) updateCts.Dispose();
             updateCts = new CancellationTokenSource();
 
             try
             {
-                await AppUpdater.DownloadAndApplyUpdateAsync(latestAppUpdate, Application.ExecutablePath, updateCts.Token,
+                await AppUpdater.DownloadAndApplyUpdateAsync(info, Application.ExecutablePath, updateCts.Token,
                     delegate(int pct, string msg)
                     {
                         if (this.IsDisposed) return;
@@ -7028,10 +7076,18 @@ namespace WowAddonCleanerSuite
             catch (Exception ex)
             {
                 isAppUpdating = false;
-                btnUpdate.Enabled = true;
-                lblVersion.ForeColor = ColErr;
-                lblVersion.Text = "Ошибка обновления: " + ex.Message;
-                MessageBox.Show(this, "Не удалось установить обновление:\n" + ex.Message, "Ошибка обновления", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!this.IsDisposed)
+                {
+                    btnUpdate.Enabled = true;
+                    btnUpdate.ButtonStyle = WowButtonStyle.Emerald;
+                    btnUpdate.Text = string.Format("Обновить до {0}", info.TagName);
+                    lblVersion.ForeColor = ColErr;
+                    lblVersion.Text = "Ошибка автообновления: " + ex.Message;
+                    if (!automatic)
+                    {
+                        MessageBox.Show(this, "Не удалось установить обновление:\n" + ex.Message, "Ошибка обновления", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
             }
         }
 

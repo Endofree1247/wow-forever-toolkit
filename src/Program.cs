@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Близкие Тралла")]
 [assembly: AssemblyDescription("Набор утилит гильдии «Близкие Тралла» для WoW Forever: очистка аддонов, шрифты и кириллица, калькулятор макросов, твикер FPS/CVar/WTF, HD-иконки и кликер")]
 [assembly: AssemblyProduct("Близкие Тралла")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 namespace WowAddonCleanerSuite
 {
@@ -462,10 +462,54 @@ namespace WowAddonCleanerSuite
                 byte[] restoredTtf = File.ReadAllBytes(ttfPath);
                 bool restoreFontOk = fRestored > 0 && restoredLua == origLua && restoredTtf.SequenceEqual(ttfLatinOnly);
 
-                bool fontAllOk = cmapOk && scanFontOk && patchFontOk && restoreFontOk;
+                // 4b. Lua Unicode symbol scan/patch/CJK+comment skip/rollback test
+                string symAddonDir = Path.Combine(aoDir, "SymTestMod");
+                Directory.CreateDirectory(symAddonDir);
+                string symLuaPath = Path.Combine(symAddonDir, "SymTestMod.lua");
+                string origSymLua =
+                    "-- Comment with \u00B7 and \u2192 must stay\r\n" +
+                    "--[[ Block comment \u2605 \u2713 must stay ]]\r\n" +
+                    "local ui1 = \"A \u00B7 B \u2192 C \u2212 5 \u2248 6\"\r\n" +
+                    "local ui2 = '\u2605 ok \u2713'\r\n" +
+                    "local ui3 = [[long \u2190 \u2717]]\r\n" +
+                    "local cjk = \"\u683c\u62c9\u592b\u00b7\u75be\u9f7f\"\r\n";
+                File.WriteAllText(symLuaPath, origSymLua, new UTF8Encoding(false));
+                string symZhPath = Path.Combine(symAddonDir, "zhCN.lua");
+                string origSymZh = "L[\"\u7d22\u5c14\u82ac\u00b7\u77f3\u76fe\"] = true\r\n";
+                File.WriteAllText(symZhPath, origSymZh, new UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(symAddonDir, "SymTestMod.toc"), "## Interface: 16001\r\n## Title: SymTestMod\r\nSymTestMod.lua\r\nzhCN.lua\r\n", new UTF8Encoding(false));
+
+                List<AddonFontReport> symReports = FontFixEngine.ScanForFontIssues(aoDir, null);
+                AddonFontReport symRep = symReports.FirstOrDefault(r => r.AddonFolder == "SymTestMod");
+                bool symScanOk = symRep != null && symRep.TotalSymbolHits == 8 && symRep.AffectedCodeFiles.Count == 1;
+
+                var symOpts = new FontFixOptions
+                {
+                    TargetMode = FontTargetMode.WowCyrillicDefault,
+                    PatchLuaXml = false,
+                    ReplaceTtfBinaries = false,
+                    ReplaceUnsupportedSymbols = true
+                };
+                FontFixResult symFixRes = FontFixEngine.ApplyFixes(aoDir, new List<AddonFontReport> { symRep }, symOpts, null);
+                string patchedSymLua = File.ReadAllText(symLuaPath, new UTF8Encoding(false));
+                string untouchedSymZh = File.ReadAllText(symZhPath, new UTF8Encoding(false));
+                bool symPatchOk = symFixRes != null && symFixRes.FixedAddonsCount == 1 && symFixRes.ReplacedSymbolsCount == 8 &&
+                                  patchedSymLua.IndexOf("-- Comment with \u00B7 and \u2192", StringComparison.Ordinal) >= 0 &&
+                                  patchedSymLua.IndexOf("--[[ Block comment \u2605 \u2713", StringComparison.Ordinal) >= 0 &&
+                                  patchedSymLua.IndexOf("local ui1 = \"A \u2022 B -> C - 5 ~ 6\"", StringComparison.Ordinal) >= 0 &&
+                                  patchedSymLua.IndexOf("local ui2 = '* ok OK'", StringComparison.Ordinal) >= 0 &&
+                                  patchedSymLua.IndexOf("local ui3 = [[long <- X]]", StringComparison.Ordinal) >= 0 &&
+                                  patchedSymLua.IndexOf("local cjk = \"\u683c\u62c9\u592b\u00b7\u75be\u9f7f\"", StringComparison.Ordinal) >= 0 &&
+                                  untouchedSymZh == origSymZh;
+
+                List<FontBackupBatch> symBackups = FontFixEngine.ListBackups(aoDir);
+                int symRestored = symBackups.Count >= 1 ? FontFixEngine.RestoreBackup(aoDir, symBackups[0], new List<string> { "SymTestMod" }) : 0;
+                bool symRestoreOk = symRestored > 0 && File.ReadAllText(symLuaPath, new UTF8Encoding(false)) == origSymLua;
+
+                bool fontAllOk = cmapOk && scanFontOk && patchFontOk && restoreFontOk && symScanOk && symPatchOk && symRestoreOk;
                 log.Add((fontAllOk ? "PASS" : "FAIL") + string.Format(
-                    ": FontFixEngine (cmap={0}, scan={1}, patch={2}, restore={3})",
-                    cmapOk, scanFontOk, patchFontOk, restoreFontOk));
+                    ": FontFixEngine (cmap={0}, scan={1}, patch={2}, restore={3}, symScan={4}, symPatch={5}, symRestore={6})",
+                    cmapOk, scanFontOk, patchFontOk, restoreFontOk, symScanOk, symPatchOk, symRestoreOk));
                 if (!fontAllOk) allPass = false;
 
                 // 5. AddonAnalyzer + progress callback + BackupManager synthetic tests
